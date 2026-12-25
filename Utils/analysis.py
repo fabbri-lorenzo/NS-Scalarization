@@ -226,7 +226,7 @@ def integrate_star(
     nu,
     rho0,
     frac_pc,
-    method="RK45",
+    method="DOP853",
     stop_at_2r=True,
     record_mu2=False,
     n_int_points=1000,
@@ -284,6 +284,8 @@ def integrate_star(
         else:
             t_eval = None
 
+        # sigma0 can be as small as 1e-16 M at large lambda: scale its tolerance
+        atol = [1e-8, 1e-10, 1e-11 * abs(sigma0) + 1e-300, 1e-15 * abs(sigma0) + 1e-300]
         sol = solve_ivp(
             tov,
             r_span,
@@ -291,8 +293,8 @@ def integrate_star(
             t_eval=t_eval,
             dense_output=True,
             method=method,
-            rtol=1e-6,
-            atol=1e-8,
+            rtol=1e-8,
+            atol=atol,
             events=[ev_blow],
         )
 

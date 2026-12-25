@@ -56,7 +56,7 @@ Plots are saved under `Results/...` with filenames like `pressure.png`, `mu2.png
 - **sz_compare.py**: builds parameter dictionaries via `make_params`, runs each point in parallel, and overlays curves with `Utils.graphics_compare.plotResults_compare`.
 - **sz_scan.py**: uses `ProcessPoolExecutor` to scan grids, writes CSVs per star, and offers `plot_scan_results` to regenerate figures from saved data.
 
-Adjust couplings (ξ, μ, λ, ν), integrator (`BDF`/`RK45`), and shooting bounds (`a`, `b`, tolerances) at the top of each script.
+Adjust couplings (ξ, μ, λ, ν), integrator (`DOP853` by default), and shooting bounds (`a`, `b`, tolerances) at the top of each script.
 
 ## Outputs
 - **Plots**: PNG/PDF profiles and comparison figures under `Results/` or `Results_final/`.

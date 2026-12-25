@@ -25,7 +25,7 @@ xi = 100
 m_fixed = 0.0  # used when comparing lambdas
 lmbda_fixed = 0.0  # used when comparing mus
 nu = 0.0
-method = "BDF"
+method = "DOP853"
 
 # Y-axis scale for each comparison plot: "linear", "log", or "symlog".
 # Current historical behavior is pressure linear, mu2/sigma symlog.

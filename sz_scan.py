@@ -75,8 +75,8 @@ def _run_single_point(
         sigma_min = np.sqrt(nu_val**2 - m_val**2 / lmbda_val)
         p["target_shooting"] = [abs(sigma_min), -abs(sigma_min)]
 
-    # Determine method heuristically: replicate sz_single logic
-    p["method"] = "BDF"
+    # Same integrator as sz_single
+    p["method"] = "DOP853"
     result = solve_model(p, rho0)
     return xi_val, lmbda_val, result
 
@@ -378,7 +378,7 @@ def run_scan(
         "mu": mu_fixed_for_xi_scan,
         "lmbda": lmbda_fixed_for_xi_scan,
         "nu": nu_val,
-        "method": "RK45",
+        "method": "DOP853",
         "a": 1e-10 * M,
         "b": M,
         "abs_cut": 1e-12 * M,

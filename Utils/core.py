@@ -69,7 +69,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
         ``nu`` : vacuum expectation value in Planck units
 
-        ``method`` : integrator method ("BDF" or "RK45")
+        ``method`` : integrator method (default "DOP853")
 
         ``a``, ``b`` : bracketing interval for the shooting parameter σ₀ (in SI metres)
 
@@ -120,7 +120,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     m_val = float(params.get("m", 0.0))
     lmbda_val = float(params.get("lmbda", 0.0))
     nu_val = float(params.get("nu", 0.0))
-    method = params.get("method")
+    method = params.get("method", "DOP853")
     a = float(params.get("a", 1e-10 * M))
     b = float(params.get("b", M))
     target_shooting = params.get("target_shooting", [0.0])

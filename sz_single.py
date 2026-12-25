@@ -51,8 +51,9 @@ nu = 0.0  # vacuum expectation value (eV)
 xi = 100  # non-minimal coupling
 # xi = 49000 * np.sqrt(lmbda)
 
-# Choose integrator method based on parameter regime
-method = "BDF"
+# The equations are not stiff, but errors grow by up to ~1e10 between the centre
+# and r_max at large lambda. BDF's step-selection noise then hides some roots.
+method = "DOP853"
 
 tail = (250_000, 300_000)  # r region to fit into, meters
 n_int_points = 1000  # number of points to use for integration
