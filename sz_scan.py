@@ -18,7 +18,8 @@ a flag indicating whether scalarisation occurred (``scalarized``),
 the mode number, vacuum sign, σ₀/M, ADM mass and scalar charge in
 solar masses, their ratio, and the stellar radius.  If no
 scalarised solution is found at a given scan point, a row with
-``scalarized=0`` and empty fields is written.
+``scalarized=0`` and empty fields is written; ``scalarized=failed``
+marks points where the solver raised an error.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ import numpy as np
 from Utils.params import (
     M,
     SM,
+    lmbda_to_SI,
+    m_ev_to_SI,
+    nu_ev_to_SI,
     rho0_lightS,
     rho0_heavyS,
 )
@@ -70,10 +74,15 @@ def _run_single_point(
     p["nu"] = nu_val
     p["m"] = m_val
     # Update shooting targets and method accordingly
+    # (in SI units, like sigma itself)
     p["target_shooting"] = [0.0]
-    if (lmbda_val != 0.0) and (nu_val**2 > m_val**2 / lmbda_val):
-        sigma_min = np.sqrt(nu_val**2 - m_val**2 / lmbda_val)
-        p["target_shooting"] = [abs(sigma_min), -abs(sigma_min)]
+    if lmbda_val != 0.0:
+        sigma_min2 = nu_ev_to_SI(nu_val) ** 2 - m_ev_to_SI(m_val) ** 2 / lmbda_to_SI(
+            lmbda_val
+        )
+        if sigma_min2 > 0.0:
+            sigma_min = float(np.sqrt(sigma_min2))
+            p["target_shooting"] = [sigma_min, -sigma_min]
 
     # Same integrator as sz_single
     p["method"] = "DOP853"
@@ -92,8 +101,9 @@ def _write_scan_row(
 ):
     """Write one scan row to CSV given the solve result.
 
-    If ``result`` is ``None`` or contains no data rows, write a row
-    indicating that scalarisation did not occur.
+    If ``result`` has no data rows, write a row with ``scalarized=0``. If it is
+    ``None`` the solver raised an error: write ``scalarized=failed`` instead, so
+    that a numerical failure is not read as the absence of scalarisation.
     """
     if not result or not result.get("data_rows") or len(result["data_rows"]) <= 1:
         # no solutions found
@@ -104,7 +114,7 @@ def _write_scan_row(
                 f"{lmbda_val:.1e}",
                 f"{nu_val:.1e}",
                 star_tag,
-                0,  # scalarized flag
+                "failed" if result is None else 0,  # scalarized flag
                 "",
                 "",
                 "",
