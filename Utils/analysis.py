@@ -42,23 +42,28 @@ def node_count_to_2R(sol, R_star_m, target, idx_sigma=2, n_points=2000):
     return count_nodes_sigma(sol.sol(r)[idx_sigma], target)
 
 
-def adm_mass_from_sol(sol, xi):
+def einstein_mass(r, Psi, sigma, dsigma, xi):
     """
-    ADM mass [kg], read off the Einstein-frame mass function at the last radius:
+    Einstein-frame mass function [m] from the Jordan-frame state at r:
 
         m(r) = (r sqrt(F)/2M) * [1 - (1 + r F'/2F)^2 * exp(-2 Psi)]
+    """
+    F_val = F(sigma, xi)
+    stretch = 1.0 + r * dF_dsigma(sigma, xi) * dsigma / (2.0 * F_val)
+    return 0.5 * r * np.sqrt(F_val / M2) * (1.0 - stretch**2 * np.exp(-2.0 * Psi))
+
+
+def adm_mass_from_sol(sol, xi):
+    """
+    ADM mass [kg]: Einstein-frame mass function at the last radius.
 
     The Jordan-frame estimator -r^2 Psi' exp(-2 Psi) used before still misses
     about (1 + 4 xi) Q^2/2r at finite r, because F'' and F'/r source the metric
     outside the star: 23% of the mass for the light star at xi = 100 and
     r = 275 km. In the Einstein frame only Q^2/4r is left (below 0.1%).
     """
-    r = float(sol.t[-1])
     _, Psi, sigma, dsigma = (float(v) for v in sol.y[:, -1])
-    F_val = F(sigma, xi)
-    stretch = 1.0 + r * dF_dsigma(sigma, xi) * dsigma / (2.0 * F_val)
-    M_len = 0.5 * r * np.sqrt(F_val / M2) * (1.0 - stretch**2 * np.exp(-2.0 * Psi))
-    return M_len * (c * c) / G_N
+    return einstein_mass(float(sol.t[-1]), Psi, sigma, dsigma, xi) * (c * c) / G_N
 
 
 def canonical_field(sigma, xi):
@@ -83,13 +88,44 @@ def _tail_shape(r, M_len):
     return -np.log1p(-2.0 * M_len / r) / (2.0 * M_len)
 
 
+def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
+    """
+    Shooting residual for nu = 0: how far the state at r is from the decaying
+    exterior solution of sigma_tail(). Same units as sigma'.
+
+        delta = varphi' - varphi [h'/h - m/sqrt(1 - 2M/r) - G(w)/r]
+
+    with w = lambda (varphi/h)^2. For xi*sigma << M and M/r -> 0 this is
+    sigma' + (sigma/r)(1 + m r + lambda sigma^2 r^2). The stellar mass is read
+    from the state itself, so it does not have to be known before shooting.
+
+    G(w) = w - 3 w^2 + 24 w^3 - ... is the slow decay of u = r*varphi under
+    u'' = lambda u^3/r^2, i.e. dln u/dln r = -G. The leading log, G = w, needs
+    w << 1, but at large lambda and xi = 100 w is still 0.2-0.5 at 250 km, where
+    it is 40-70% too large. The closed form below is within 6% there.
+    """
+    f, fp = F(sigma, xi) / M2, dF_dsigma(sigma, xi) * dsigma / M2
+    r_E = r * np.sqrt(f)
+    dr_E = np.sqrt(f) * (1.0 + r * fp / (2.0 * f))
+    dvarphi = dsigma * np.sqrt(f + 6.0 * (xi * sigma / M) ** 2) / f / dr_E
+    varphi = canonical_field(sigma, xi)
+    M_len = einstein_mass(r, Psi, sigma, dsigma, xi)
+    h = _tail_shape(r_E, M_len)
+    g_tt = 1.0 - 2.0 * M_len / r_E
+    dh = -1.0 / (r_E**2 * g_tt)
+    w = lmbda * (varphi / h) ** 2
+    G_w = (np.sqrt(1.0 + 12.0 * w) - 1.0) / 6.0
+    return dvarphi - varphi * (dh / h - np.sqrt(m2 / g_tt) - G_w / r_E)
+
+
 def sigma_tail(r, Q_kg, M_kg, xi, m2=0.0, lmbda=0.0, r_bar=None):
     """
     Analytic exterior sigma(r) for a given charge, to overlay on the numerics:
 
         varphi = Q h(r) e^{-m r} / sqrt(1 + 2 lambda Q^2 ln(r/r_bar)),
 
-    mapped back from varphi to sigma. Exact outside the star for V = 0.
+    mapped back from varphi to sigma. Exact outside the star for V = 0. For
+    lambda != 0 it is the leading log, good near r_bar only (see tail_residual).
     """
     r = np.asarray(r, dtype=float)
     Q = Q_kg * M * G_N / (c * c)
@@ -200,9 +236,11 @@ def scal_charge_from_sol(
     Returns (Q, r_bar); r_bar is r_ref when λ != 0 and None otherwise.
     """
     if nu != 0.0:
-        m = float(np.sqrt(max(0.0, 2.0 * lmbda)) * abs(nu))
+        # vacuum at sigma_inf^2 = nu^2 - m2/lambda, where V'' = 2 lambda sigma_inf^2
+        sigma_inf = np.sqrt(max(0.0, nu**2 - m2 / lmbda)) if lmbda > 0.0 else 0.0
+        m = float(np.sqrt(2.0 * lmbda) * sigma_inf)
         Q_num = tail_charge_yukawa(
-            sol, m, nu, idx_sigma=idx_sigma, r_window=r_window_Q
+            sol, m, sigma_inf, idx_sigma=idx_sigma, r_window=r_window_Q
         )
         return Q_num / M * (c * c) / G_N, None
 
@@ -230,8 +268,13 @@ def integrate_star(
     stop_at_2r=True,
     record_mu2=False,
     n_int_points=1000,
+    stop_runaway=False,
 ):
-    """Integrate one candidate σ₀ from r0 to r_max; optionally stop at 2R and log μ²."""
+    """Integrate one candidate σ₀ from r0 to r_max; optionally stop at 2R and log μ².
+
+    ``stop_runaway`` ends the integration as soon as |σ| grows where it can no
+    longer turn back (ν = 0).
+    """
     r_span = (r0, r_max)
 
     y0 = initial_conditions(r0, sigma0, p_eqState, xi, m2, rho0, lmbda, nu)
@@ -295,7 +338,11 @@ def integrate_star(
             method=method,
             rtol=1e-8,
             atol=atol,
-            events=[ev_blow],
+            events=(
+                [ev_blow, events.runaway(xi, lmbda, rho0 * c * c)]
+                if stop_runaway
+                else [ev_blow]
+            ),
         )
 
     R_star_m = events.R_star  # set after solve

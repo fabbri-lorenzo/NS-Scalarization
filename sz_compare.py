@@ -50,9 +50,7 @@ mu_values = [m_1, m_2, m_3]
 
 a, b = 1e-10 * M, M
 target_shooting = 0.0
-abs_cut = a * 1e-2
 rel_cut = 1e-2
-merge_tol = a * 1e-2
 
 
 def make_params(lmbda, m_val):
@@ -69,9 +67,7 @@ def make_params(lmbda, m_val):
         "a": a,
         "b": b,
         "target_shooting": target_shooting,
-        "abs_cut": abs_cut,
         "rel_cut": rel_cut,
-        "merge_tol": merge_tol,
     }
 
 

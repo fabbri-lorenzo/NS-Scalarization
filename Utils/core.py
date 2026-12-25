@@ -38,7 +38,7 @@ from Utils.params import (
 )
 from Utils.EOS import p_SLy4, rho_SLy4
 from Utils.graphics_single import custom_print
-from Utils.shooting import diagnostic_scan, probe_brackets
+from Utils.shooting import bracket_modes, diagnostic_scan, probe_brackets
 from Utils.analysis import (
     integrate_star,
     node_count_to_2R,
@@ -76,8 +76,10 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
         ``target_shooting`` : list of target values for σ(r_max) used by
             ``probe_brackets`` to locate roots (e.g. [|ν|, −|ν|] or [0.0]).
 
-        ``abs_cut``, ``rel_cut``, ``merge_tol`` : numerical tolerances for
-            root finding.
+        ``rel_cut`` : largest accepted boundary residual, relative to the slope
+            of the field at r_max.
+
+        ``merge_tol`` : roots closer than this (relative to σ₀) are merged.
 
         ``max_plot_modes`` : optional positive integer limiting how many
             accepted mode numbers are sent to the plotting routines.
@@ -124,9 +126,8 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     a = float(params.get("a", 1e-10 * M))
     b = float(params.get("b", M))
     target_shooting = params.get("target_shooting", [0.0])
-    abs_cut = float(params.get("abs_cut", a * 1e-2))
     rel_cut = float(params.get("rel_cut", 1e-2))
-    merge_tol = float(params.get("merge_tol", a * 1e-2))
+    merge_tol = float(params.get("merge_tol", 1e-9))
     max_plot_modes = params.get("max_plot_modes", None)
     n_coarse = int(params.get("n_coarse", 71))
     inner_parallel = params.get("parallel", True)
@@ -169,44 +170,72 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     # Integration radial domain
     r0 = 1e-2  # m
     r_max = r_max_val  # m
+    # V'' at the vacuum the field relaxes to: 0, or sigma^2 = nu^2 - m^2/lambda
+    m2_vac = m2_val - lmbda_val_SI * nu_val_SI**2
+    m2_vac = m2_vac if m2_vac >= 0.0 else -2.0 * m2_vac
+    if m2_vac > 0.0:
+        # The growing solution gains e^{2 m r} on the Yukawa tail, so rounding
+        # errors take over for m*r_max >> 10. Four Compton lengths are enough.
+        r_max = min(r_max, 1.5e4 + 4.0 / np.sqrt(m2_vac))
     # Radius at which the scalar charge is quoted. It matters when lambda != 0,
     # where the charge runs with r.
     r_ref = min(float(params.get("r_ref", 2.5e5)), r_max)
 
-    # ---------- 1) adaptive diagnostic scan ----------
-    scan = diagnostic_scan(
-        r0=r0,
-        r_max=r_max,
-        p_eqState=p_eqState,
-        rho_eqState=rho_eqState,
-        xi=xi_val,
-        m2=m2_val,
-        lmbda=lmbda_val_SI,
-        nu_val=nu_val_SI,
-        rho0=rho0,
-        frac_pc=frac_pc,
-        method=method,
-        a=a,
-        b=b,
-        n_coarse=n_coarse,
-        n_refine=101,
-        target=target_shooting,
-        expand_coarse_points=5,
-        detect_near_zero=True,  ##
-        compress_brackets=True,
-        parallel=inner_parallel,  ##
-    )
-    brackets = scan["brackets"]
-    F_coarse = scan["F_coarse"]
-    custom_print(
-        f"[diagnostics] adaptive scan over [{a/M:.1e},{b/M:.1e}]*M: "
-        f"{np.sum(np.isfinite(F_coarse))}/{len(F_coarse)} finite coarse samples, "
-        f"refined regions={len(scan['regions'])}, Brent brackets={len(brackets)}",
-        color="gray",
-    )
+    # ---------- 1) bracket the solutions ----------
+    if nu_val_SI == 0.0:
+        brackets, S, N = bracket_modes(
+            r0,
+            r_max,
+            p_eqState,
+            rho_eqState,
+            xi_val,
+            m2_val,
+            lmbda_val_SI,
+            rho0,
+            frac_pc,
+            method,
+            a,
+            b,
+        )
+        custom_print(
+            f"[diagnostics] node counts over [{S[0]/M:.1e},{S[-1]/M:.1e}]*M: "
+            f"{N}, brackets={len(brackets)}",
+            color="gray",
+        )
+    else:
+        scan = diagnostic_scan(
+            r0=r0,
+            r_max=r_max,
+            p_eqState=p_eqState,
+            rho_eqState=rho_eqState,
+            xi=xi_val,
+            m2=m2_val,
+            lmbda=lmbda_val_SI,
+            nu_val=nu_val_SI,
+            rho0=rho0,
+            frac_pc=frac_pc,
+            method=method,
+            a=a,
+            b=b,
+            n_coarse=n_coarse,
+            n_refine=101,
+            target=target_shooting,
+            expand_coarse_points=5,
+            detect_near_zero=True,  ##
+            compress_brackets=True,
+            parallel=inner_parallel,  ##
+        )
+        brackets = scan["brackets"]
+        F_coarse = scan["F_coarse"]
+        custom_print(
+            f"[diagnostics] adaptive scan over [{a/M:.1e},{b/M:.1e}]*M: "
+            f"{np.sum(np.isfinite(F_coarse))}/{len(F_coarse)} finite coarse samples, "
+            f"refined regions={len(scan['regions'])}, Brent brackets={len(brackets)}",
+            color="gray",
+        )
     if len(brackets) == 0:
         custom_print(
-            "No promising brackets found in the given range. Scalarization does not occur here.",
+            "No scalarized solution in the given range of σ₀.",
             color="magenta",
         )
         return {
@@ -232,7 +261,6 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
         m2_val=m2_val,
         lmbda_val=lmbda_val_SI,
         nu_val=nu_val_SI,
-        abs_threshold=abs_cut,
         tol_relative=rel_cut,
         merge_tol=merge_tol,
         target=target_shooting,

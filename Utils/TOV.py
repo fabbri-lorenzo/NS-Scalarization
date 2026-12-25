@@ -260,6 +260,25 @@ class StoppingConditions:
         _ev.direction = +1
         return _ev
 
+    def runaway(self, xi, lmbda, eps_c):
+        """
+        Fires when |sigma| grows where nothing can turn it back (nu = 0), so that
+        its final sign is known: outside the star, where V'*sigma >= 0, or
+        anywhere once the quartic force exceeds the largest curvature force,
+        M^2 lambda sigma^2 > 2 |xi| eps_c. Integrating on towards the pole of
+        sigma'' = lambda sigma^3 can take forever.
+        """
+        def _ev(r, y):
+            s2 = y[2] ** 2
+            free = abs(xi) * s2 < M2 and (
+                y[0] <= self.frac_pc * self.p_c
+                or M2 * lmbda * s2 > 2.0 * abs(xi) * eps_c
+            )
+            return y[2] * y[3] if free else -1.0
+        _ev.terminal = True
+        _ev.direction = +1
+        return _ev
+
     # Terminate when dynamics become singular/unsafe (prevents stalls)
     def blowup_guard(self):
 

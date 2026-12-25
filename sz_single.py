@@ -68,9 +68,7 @@ target_shooting = [0.0]
 if (lmbda != 0.0) and (nu_ev_to_SI(nu)**2 > m_ev_to_SI(m)**2 / lmbda_to_SI(lmbda)):  
     sigma_min = np.sqrt(nu_ev_to_SI(nu)**2 - m_ev_to_SI(m)**2 / lmbda_to_SI(lmbda))
     target_shooting = [abs(sigma_min), -abs(sigma_min)]
-abs_cut = a * 1e-2
 rel_cut = 1e-2
-merge_tol = a * 1e-2
 
 
 def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
@@ -82,7 +80,7 @@ def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
 
     r = sol.t
     # Auto-estimate initial guess from a simple 1/r Coulomb-like fit
-    mask = (r >= tail[0]) & (r <= tail[1])
+    mask = r >= r[-1] * tail[0] / tail[1]  # r_max is smaller for a massive field
     r_fit = r[mask]
     sigma_fit = sol.y[2][mask]
     sigmap_fit = sol.y[3][mask]
@@ -113,7 +111,7 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     r = sol.t
 
     # Isolate the same safe window for the simple median estimator
-    mask = (r >= tail[0]) & (r <= tail[1])
+    mask = r >= r[-1] * tail[0] / tail[1]  # r_max is smaller for a massive field
     r_fit = r[mask]
     sigmap_fit = sol.y[3][mask]
 
@@ -211,9 +209,7 @@ def main() -> None:
         "a": a,
         "b": b,
         "target_shooting": target_shooting,
-        "abs_cut": abs_cut,
         "rel_cut": rel_cut,
-        "merge_tol": merge_tol,
         "max_plot_modes": plot_mode_count,
         "n_int_points": n_int_points,
         "n_coarse": n_coarse,
