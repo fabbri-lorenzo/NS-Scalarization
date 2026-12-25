@@ -1,0 +1,102 @@
+"""
+Regression test against solutions computed with a separate solver.
+
+The reference values come from an Einstein-frame integration in the areal radius
+that matches the V = 0 exterior analytically, so it has no r_max. They share only
+the SLy4 fit and the two central densities with this repository.
+
+Run from the repository root (a few minutes, two processes):
+
+    python -m Tests.test_reference          # or: pytest Tests/test_reference.py
+"""
+
+import contextlib
+import io
+import os
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+
+from Utils.core import solve_model
+from Utils.params import M, SM, rho0_heavyS, rho0_lightS
+from Utils.EOS import p_SLy4, rho_SLy4
+from Utils.analysis import adm_mass_from_sol, integrate_star
+
+# (rho0, xi, lambda, mu [eV]) -> {n: (sigma0/M_Pl, ADM/Msun, Q/ADM)}; None = not compared
+REFERENCE = {
+    # below the threshold xi_c = 2.665 of the light star
+    (rho0_lightS, 2.5, 0.0, 0.0): {},
+    (rho0_lightS, -0.25, 1e-60, 0.0): {},
+    (rho0_lightS, 5.0, 0.0, 0.0): {0: (1.067080e-1, 1.0634, 0.43228)},
+    (rho0_heavyS, 10.0, 0.0, 0.0): {0: (2.232070e-2, 2.0853, 0.12053)},
+    (rho0_lightS, 100.0, 0.0, 0.0): {
+        0: (3.710837e-2, 1.0463, 0.59796),
+        1: (1.614998e-2, 1.0783, -0.054546),
+        2: (9.176240e-3, 1.1150, 0.014021),
+    },
+    # three modes within 3% in sigma0
+    (rho0_lightS, 100.0, 1e-60, 0.0): {
+        0: (8.100319e-8, 1.1361, None),
+        1: (8.094606e-8, 1.1361, None),
+        2: (7.885888e-8, 1.1361, None),
+    },
+    (rho0_lightS, 10.0, 0.0, 1e-11): {0: (8.082520e-2, 1.0346, None)},
+}
+
+# rho0 -> (M/Msun, R/km) without scalar field
+GR_LIMIT = {rho0_lightS: (1.13612, 11.7826), rho0_heavyS: (2.03853, 9.6481)}
+
+TOL_SIGMA0, TOL_MASS, TOL_CHARGE = 1e-3, 1e-3, 3e-3
+
+
+def _solve(case):
+    rho0, xi, lmbda, mu = case
+    params = dict(xi=xi, lmbda=lmbda, m=mu, nu=0.0, parallel=False)
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)  # solve_model writes its CSV to ./Results
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = solve_model(params, rho0)
+        finally:
+            os.chdir(cwd)
+    return {
+        int(e["label"].split("=")[1]): (
+            abs(float(e["sol"].y[2, 0])) / M,
+            e["ADM_mass"] / SM,
+            e["scalar_charge"] / e["ADM_mass"],
+        )
+        for e in result["plot_entries"]
+    }
+
+
+def _check(case, found):
+    expected = REFERENCE[case]
+    assert sorted(found) == sorted(expected), f"{case}: modes {sorted(found)}"
+    for n, reference in expected.items():
+        for value, ref, tol in zip(
+            found[n], reference, (TOL_SIGMA0, TOL_MASS, TOL_CHARGE)
+        ):
+            if ref is not None:
+                assert abs(value / ref - 1.0) < tol, f"{case} n={n}: {value} vs {ref}"
+
+
+def test_gr_limit():
+    for rho0, (mass, radius) in GR_LIMIT.items():
+        sol, _, R_star = integrate_star(
+            0.0, p_SLy4, rho_SLy4, 1e-2, 3e5, 0.0, 0.0, 0.0, 0.0, rho0, 1e-10
+        )
+        assert abs(adm_mass_from_sol(sol, 0.0) / SM / mass - 1.0) < 1e-4
+        assert abs(R_star / 1e3 / radius - 1.0) < 1e-3
+
+
+def test_scalarized_solutions():
+    with ProcessPoolExecutor(max_workers=2) as ex:
+        for case, found in zip(REFERENCE, ex.map(_solve, REFERENCE)):
+            _check(case, found)
+
+
+if __name__ == "__main__":
+    test_gr_limit()
+    print("GR limit: OK")
+    test_scalarized_solutions()
+    print("Scalarized solutions: OK")
