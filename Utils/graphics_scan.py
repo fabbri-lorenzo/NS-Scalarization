@@ -26,6 +26,11 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes, mark_inset
 from Utils.params import M as M_CONST, hbar, c
 
 
+# PSR J1738+0333 bounds the coupling, |alpha_p - alpha_c| <~ 2e-3. The Q plotted
+# here is defined by sigma/M_Pl -> Q/r, for which |Q/M| = sqrt(2) |alpha|.
+# (|Q/M| = |alpha|/sqrt(4 pi) = 6e-4 holds for sigma in G = 1 units.)
+PSR_QM_BOUND = np.sqrt(2.0) * 2e-3
+
 # ---------- tick helpers ----------
 
 SIZE_MAJOR_TICKS = 4.5
@@ -842,16 +847,16 @@ def plot_scan_results(
         raise ValueError("Nothing was plotted (no matching data after filtering).")
 
     # bounds
-    ax.axhspan(-6e-4, 6e-4, color="gray", alpha=0.12, zorder=0)
-    ax.axhline(6e-4, color="gray", linestyle="--", linewidth=1.0)
-    ax.axhline(-6e-4, color="gray", linestyle="--", linewidth=1.0)
+    ax.axhspan(-PSR_QM_BOUND, PSR_QM_BOUND, color="gray", alpha=0.12, zorder=0)
+    ax.axhline(PSR_QM_BOUND, color="gray", linestyle="--", linewidth=1.0)
+    ax.axhline(-PSR_QM_BOUND, color="gray", linestyle="--", linewidth=1.0)
     from matplotlib.transforms import blended_transform_factory
 
     trans = blended_transform_factory(ax.transAxes, ax.transData)
 
     ax.text(
         0.25,  # x = 3/4 of axis width
-        6e-4,  # y = absolute data value
+        PSR_QM_BOUND,  # y = absolute data value
         "PSR J1738+0333",
         transform=trans,
         fontsize=10,
@@ -1027,7 +1032,7 @@ def plot_scan_results(
     else:
         y_low = -1.0
 
-    if y_low > 6e-4:
+    if y_low > PSR_QM_BOUND:
         y_low = 1e-4
     ax.set_ylim(y_low, y_high)
 
