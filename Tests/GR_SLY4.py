@@ -29,7 +29,7 @@ def initial_conditions(r0, rho0=rho0_lightS):
     """Central expansion for pure-GR star used as a sanity check."""
     p0 = p_eqState(rho0)
     m0 = (4/3) * np.pi * rho0 * r0**3 *G_N/(c*c) #reduced mass
-    Phi2 = (p0+2*rho0/3)/(4*M2) * r0**2  # from TOV, O(r^2) expansion
+    Phi2 = (p0 + rho0*c*c/3)/(4*M2)  # from TOV, O(r^2) coefficient
     Phi_c = 0.0
     p2 = -(p0+rho0*c*c)*Phi2 
     p_c = p0 + p2* r0**2
