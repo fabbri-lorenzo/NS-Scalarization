@@ -192,13 +192,14 @@ def make_tov(
             dp = -(eps + p) * dPhi
 
             # -------------------------
-            # effective mass squared mu²
+            # effective mass squared mu² = V'' - xi R
+            # (negative where sigma = 0 is tachyonically unstable)
             # -------------------------
             mu2 = (
                 m2
                 - lmbda * nu**2
                 + 3 * lmbda * sigma**2
-                + xi
+                - xi
                 * (
                     dsigma**2 / g11
                     + 4 * V_val
