@@ -82,6 +82,9 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
         ``max_plot_modes`` : optional positive integer limiting how many
             accepted mode numbers are sent to the plotting routines.
 
+        ``r_ref`` : radius (m) at which the scalar charge is quoted; part of
+            its definition when λ ≠ 0 (default 250 km).
+
     rho0 : float
         Central density of the neutron star (in kg/m³).  Use
         ``rho0_lightS`` or ``rho0_heavyS`` from :mod:`Utils.params` for the
@@ -127,7 +130,6 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     max_plot_modes = params.get("max_plot_modes", None)
     n_coarse = int(params.get("n_coarse", 71))
     inner_parallel = params.get("parallel", True)
-    tail = tuple(params.get("tail", (250_000, 300_000)))
     n_int_points = int(params.get("n_int_points", 1000))
     r_max_val = float(params.get("r_max", 3e5))  # in metres
 
@@ -167,6 +169,9 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     # Integration radial domain
     r0 = 1e-2  # m
     r_max = r_max_val  # m
+    # Radius at which the scalar charge is quoted. It matters when lambda != 0,
+    # where the charge runs with r.
+    r_ref = min(float(params.get("r_ref", 2.5e5)), r_max)
 
     # ---------- 1) adaptive diagnostic scan ----------
     scan = diagnostic_scan(
@@ -379,7 +384,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
             r_star_km = (R_star_m / 1e3) if (R_star_m is not None) else float("nan")
 
-            ADM_mass = adm_mass_from_sol(sol_bnd, tail)
+            ADM_mass = adm_mass_from_sol(sol_bnd, xi_val)
             if not np.isfinite(ADM_mass) or ADM_mass <= 0.0:
                 custom_print(
                     f"[REJECT] n={n}: discarded solution with ADM mass / M_sun = {ADM_mass/SM:.2e}",
@@ -388,7 +393,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
                 continue
 
             scalar_charge, r_bar = scal_charge_from_sol(
-                sol_bnd, n, m2_val, lmbda_val_SI, nu_val_SI, r_max, tail
+                sol_bnd, xi_val, m2_val, lmbda_val_SI, nu_val_SI, ADM_mass, r_ref
             )
             # determine vacuum sign of this solution
             if nu_val != 0.0:

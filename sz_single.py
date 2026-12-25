@@ -23,8 +23,6 @@ from scipy.optimize import curve_fit
 from Utils.params import (
     M,
     SM,
-    c,
-    G_N,
     lmbda_to_SI,
     m_ev_to_SI,
     nu_ev_to_SI,
@@ -33,6 +31,7 @@ from Utils.params import (
 )
 from Utils.EOS import p_SLy4, rho_SLy4
 from Utils.graphics_single import plotResults_multi, custom_print
+from Utils.analysis import sigma_tail
 from Utils.core import run_solve_model_captured
 
 # ---------- USER DEFINED PARAMETERS ----------
@@ -123,29 +122,31 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     return scalar_charge / (M * r_m)
 
 
-def sigma_over_M_quartic_tail(r_km, *, entry, lmbda, **_):
+def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
     """Log-improved quartic tail in the same units as sigma.png."""
-    geom_scalar_charge = entry.get("scalar_charge")
-    scalar_charge = geom_scalar_charge * M * G_N / (c * c)
-    r_bar = entry.get("r_bar")
     r_m = np.asarray(r_km, dtype=float) * 1e3
+    return (
+        sigma_tail(
+            r_m,
+            entry["scalar_charge"],
+            entry["ADM_mass"],
+            xi,
+            lmbda=lmbda_to_SI(lmbda),
+            r_bar=entry["r_bar"],
+        )
+        / M
+    )
 
-    lmbda_si = lmbda_to_SI(lmbda)
-    radicand = 1.0 + 2.0 * lmbda_si * scalar_charge**2 * np.log(r_m / r_bar)
 
-    with np.errstate(divide="ignore", invalid="ignore"):
-        y = scalar_charge / (r_m * M * np.sqrt(radicand))
-    return np.where(radicand > 0.0, y, np.nan)
-
-
-def sigma_over_M_mass_tail(r_km, *, entry, m, **_):
-    """Log-improved quartic tail in the same units as sigma.png."""
-    geom_scalar_charge = entry.get("scalar_charge")
-    scalar_charge = geom_scalar_charge * M * G_N / (c * c)
+def sigma_over_M_mass_tail(r_km, *, entry, xi, m, **_):
+    """Yukawa tail in the same units as sigma.png."""
     r_m = np.asarray(r_km, dtype=float) * 1e3
-    m_SI = m_ev_to_SI(m)
-
-    return np.exp(-m_SI * r_m) * (scalar_charge / (M * r_m))
+    return (
+        sigma_tail(
+            r_m, entry["scalar_charge"], entry["ADM_mass"], xi, m2=m_ev_to_SI(m) ** 2
+        )
+        / M
+    )
 
 
 # Optional functions to overlay on the generated plots.
@@ -213,7 +214,6 @@ def main() -> None:
         "rel_cut": rel_cut,
         "merge_tol": merge_tol,
         "max_plot_modes": plot_mode_count,
-        "tail": tail,
         "n_int_points": n_int_points,
         "n_coarse": n_coarse,
         "r_max": r_max,

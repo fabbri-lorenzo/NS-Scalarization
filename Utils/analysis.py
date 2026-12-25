@@ -1,7 +1,7 @@
-from scipy.integrate import solve_ivp
+from scipy.integrate import quad, solve_ivp
 import numpy as np
-from Utils.TOV import initial_conditions, make_tov, StoppingConditions
-from Utils.params import c, G_N
+from Utils.TOV import F, dF_dsigma, initial_conditions, make_tov, StoppingConditions
+from Utils.params import c, G_N, M, M2
 from Utils.graphics_single import custom_print
 
 # ---------- helpers ----------
@@ -33,30 +33,77 @@ def count_nodes_sigma(sigma, target, tol=None, hysteresis=3.0):
     return flips
 
 
-def node_count_to_2R(sol, R_star_m, target, idx_sigma=2):
-    r = np.asarray(sol.t, dtype=float)
-    sigma = np.asarray(sol.y[idx_sigma], dtype=float)
+def node_count_to_2R(sol, R_star_m, target, idx_sigma=2, n_points=2000):
+    """Nodes of sigma - target up to 2 R_*, sampled on the dense output."""
+    r_end = float(sol.sol.t_max)
     if R_star_m is not None and np.isfinite(R_star_m):
-        mask = r <= 2.0 * R_star_m
-        if np.any(mask):
-            sigma = sigma[mask]
-    return count_nodes_sigma(sigma, target)
+        r_end = min(r_end, 2.0 * R_star_m)
+    r = np.linspace(float(sol.sol.t_min), r_end, n_points)
+    return count_nodes_sigma(sol.sol(r)[idx_sigma], target)
 
 
-def adm_mass_from_sol(sol, tail):
-    r = sol.t
-    Psi = sol.y[1]
-    mask = (r >= tail[0]) & (r <= tail[1])
-    r_tail = r[mask]
-    Psi_tail = Psi[mask]
-    dPsi_tail = np.gradient(Psi_tail, r_tail)
-    M_vals = -(r_tail**2) * dPsi_tail * np.exp(-2.0 * Psi_tail)
-    M_len = np.median(M_vals)
-    M_kg = M_len * (c * c) / G_N
-    return M_kg
+def adm_mass_from_sol(sol, xi):
+    """
+    ADM mass [kg], read off the Einstein-frame mass function at the last radius:
+
+        m(r) = (r sqrt(F)/2M) * [1 - (1 + r F'/2F)^2 * exp(-2 Psi)]
+
+    The Jordan-frame estimator -r^2 Psi' exp(-2 Psi) used before still misses
+    about (1 + 4 xi) Q^2/2r at finite r, because F'' and F'/r source the metric
+    outside the star: 23% of the mass for the light star at xi = 100 and
+    r = 275 km. In the Einstein frame only Q^2/4r is left (below 0.1%).
+    """
+    r = float(sol.t[-1])
+    _, Psi, sigma, dsigma = (float(v) for v in sol.y[:, -1])
+    F_val = F(sigma, xi)
+    stretch = 1.0 + r * dF_dsigma(sigma, xi) * dsigma / (2.0 * F_val)
+    M_len = 0.5 * r * np.sqrt(F_val / M2) * (1.0 - stretch**2 * np.exp(-2.0 * Psi))
+    return M_len * (c * c) / G_N
 
 
-# Scal_charge_from_sol now auto-fits R_log when λ ≠ 0 and tail-averages Q
+def canonical_field(sigma, xi):
+    """
+    Einstein-frame field with canonical kinetic term, in the units of sigma:
+
+        varphi = Int_0^sigma sqrt(M^2 (F + 6 xi^2 s^2)) / F ds
+
+    It equals sigma as long as xi*sigma << M. At xi = 100 the light star still
+    has xi*sigma/M ~ 0.3 at 300 km, so sigma itself is not yet Q/r there.
+    """
+
+    def dvarphi(u):
+        f = 1.0 + xi * u * u
+        return np.sqrt(f + 6.0 * (xi * u) ** 2) / f
+
+    return M * quad(dvarphi, 0.0, sigma / M, epsabs=0.0, epsrel=1e-10)[0]
+
+
+def _tail_shape(r, M_len):
+    """Massless static solution on Schwarzschild, -ln(1 - 2M/r)/2M = (1 + M/r + ...)/r."""
+    return -np.log1p(-2.0 * M_len / r) / (2.0 * M_len)
+
+
+def sigma_tail(r, Q_kg, M_kg, xi, m2=0.0, lmbda=0.0, r_bar=None):
+    """
+    Analytic exterior sigma(r) for a given charge, to overlay on the numerics:
+
+        varphi = Q h(r) e^{-m r} / sqrt(1 + 2 lambda Q^2 ln(r/r_bar)),
+
+    mapped back from varphi to sigma. Exact outside the star for V = 0.
+    """
+    r = np.asarray(r, dtype=float)
+    Q = Q_kg * M * G_N / (c * c)
+    M_len = M_kg * G_N / (c * c)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        varphi = Q * _tail_shape(r, M_len) * np.exp(-np.sqrt(m2) * r)
+        if lmbda != 0.0:
+            varphi = varphi / np.sqrt(1.0 + 2.0 * lmbda * Q**2 * np.log(r / r_bar))
+    s_max = 0.5 * M if xi >= 0.0 else min(0.5, 0.9 / np.sqrt(-xi)) * M  # F > 0
+    grid = np.linspace(0.0, s_max, 2001)
+    varphi_grid = np.array([canonical_field(g, xi) for g in grid])
+    return np.sign(varphi) * np.interp(np.abs(varphi), varphi_grid, grid, right=np.nan)
+
+
 def tail_charge_yukawa(
     sol, m, nu, *, idx_sigma=2, r_window=("frac", 0.6, 0.95), n_points=400
 ):
@@ -121,111 +168,49 @@ def tail_charge_yukawa(
     return float(np.median(Q_samples))
 
 
-def tail_quartic(n, lam, r_tail, sigma_tail):
-    from scipy.optimize import curve_fit
-
-    def sigma_model(r, Q, lnr_bar, lam):
-        """
-        sigma(r) ~ Q / (r * sqrt(1 + 2*Q^2*lambda*ln(r/r_bar)))
-        """
-        return Q / (r * np.sqrt(1 + 2 * lam * Q**2 * (np.log(r) - lnr_bar)))
-
-    # Auto-estimate initial guess from a simple 1/r Coulomb-like fit
-    Q0 = np.median(sigma_tail * r_tail)  # rough charge estimate
-    lnr_bar0 = np.log(r_tail[0])  # start of tail region
-    g0 = [Q0, lnr_bar0]
-
-    # Wrap model to fix lambda
-    def model_fixed_lam(r, Q, lnr_bar):
-        return sigma_model(r, Q, lnr_bar, lam)
-
-    if n % 2 == 0:
-        correct_bounds = ([0.0, 0.0], [np.inf, np.log(r_tail[0])])  # Q > 0 for even n
-    else:
-        correct_bounds = ([-np.inf, 0.0], [0.0, np.log(r_tail[0])])  # Q < 0 for odd n
-
-    popt, pcov = curve_fit(
-        model_fixed_lam,
-        r_tail,
-        sigma_tail,
-        p0=g0,
-        bounds=correct_bounds,
-        maxfev=50_000,
-    )
-
-    Q_fit, lnr_bar_fit = popt
-    return Q_fit, np.exp(lnr_bar_fit)  # return Q and r_bar
-
-
 def scal_charge_from_sol(
     sol,
-    n,
+    xi,
     m2,
     lmbda,
     nu,
-    r_max,
-    tail,
+    M_kg,
+    r_ref,
     *,
     idx_sigma=2,
-    idx_sigmap=3,
     r_window_Q=("frac", 0.6, 0.95),
 ):
     """
-    Scalar charge with correct asymptotics by regime:
-      - DEF (λ==0 and ν==0):       Q = - r_max^2 * σ'(r_max).
-      - Pure quartic (λ>0, ν==0):  fit R_log (or use override) and tail-average Q_log(r) = - r^2 σ' sqrt(ln(r/R_log)).
-      - Yukawa (ν!=0):             use σ-tail: Q(r) = r * e^{m r} * (σ - σ_∞), median over a tail window.
+    Scalar charge Q [kg], normalised by sigma/M_Pl -> (G Q/c^2) e^{-m r}/r.
 
-    Returns Q in physical normalization, matching previous convention.
+    With this normalisation |Q/M_ADM| = sqrt(2) |alpha_A|, where alpha_A is the
+    coupling bounded by pulsar timing. If sigma is measured in G = 1 units
+    instead, |Q/M_ADM| = |alpha_A|/sqrt(4 pi), a factor sqrt(8 pi) smaller.
+
+    ν == 0:  Q = varphi(r_ref) e^{m r_ref} / h(r_ref), with varphi the canonical
+             field and h(r) = (1 + M/r + ...)/r.
+               V = 0   : the same number at any r_ref outside the star.
+               μ != 0  : the Yukawa factor is divided out.
+               λ != 0  : Q runs as dQ/dln r = -λ Q^3, so r_ref is part of the
+                         definition. In Q/(r sqrt(1 + 2 λ Q^2 ln(r/r_bar))) the
+                         pair (Q, r_bar) is one parameter, not two: a fit of
+                         both just returns its starting guess.
+    ν != 0:  Yukawa tail around the vacuum, median over a window.
+
+    Returns (Q, r_bar); r_bar is r_ref when λ != 0 and None otherwise.
     """
-    import numpy as np
-    from Utils.params import M, c, G_N
-
-    # print(f"Total integration points: {len(sol.t)}")
-
-    r = sol.t
-    mask = (r >= tail[0]) & (r <= tail[1])
-    r_tail = r[mask]
-    sigma = sol.y[idx_sigma]
-    sigma_tail = sigma[mask]
-    sigmap = sol.y[idx_sigmap]
-    sigmap_tail = sigmap[mask]
-
-    # --- DEF: massless linear (Coulomb) ---
-    if (lmbda == 0.0) and (nu == 0.0) and (m2 == 0.0):
-        Q_vals = -(r_tail**2) * sigmap_tail
-        Q_num = np.median(Q_vals)
-        return Q_num / M * (c * c) / G_N, None  # convert to physical units
-
-    # physical mass exponent (same units as 1/r)
-    m_mass = float(np.sqrt(max(0.0, m2)))  # m2 is μ^2
-
-    # --- MASSIVE (ν==0): Yukawa around σ∞=0 ---
-    if (nu == 0.0) and (m_mass > 0.0):
-        Q_num = np.average(
-            -np.exp(m_mass * r_tail) * sigmap_tail * r_tail**2 / (1 + m_mass * r_tail)
-        )
-        #Q_num = np.average(-np.exp(m_mass * r_tail)) * sigma_tail*r_tail
-        return Q_num / M * (c * c) / G_N, None  # convert to physical units
-
-    # --- YUKAWA: m = sqrt(2 λ) |ν|, use σ-based estimator (stable) ---
     if nu != 0.0:
         m = float(np.sqrt(max(0.0, 2.0 * lmbda)) * abs(nu))
-        if m == 0.0:
-            # degenerate corner: falls back to DEF definition
-            Q_num = -(r_max**2) * float(sol.y[idx_sigmap][-1])
-        else:
-            Q_num = tail_charge_yukawa(
-                sol, m, nu, idx_sigma=idx_sigma, r_window=r_window_Q
-            )
-        return Q_num / M * (c * c) / G_N, None  # convert to physical units
+        Q_num = tail_charge_yukawa(
+            sol, m, nu, idx_sigma=idx_sigma, r_window=r_window_Q
+        )
+        return Q_num / M * (c * c) / G_N, None
 
-    # --- PURE QUARTIC: ν==0, λ>0 → log-improved Coulomb ---
-    r_bar = None
-    if (nu == 0.0) and (lmbda > 0.0):
-        Q_num, r_bar = tail_quartic(n, lmbda, r_tail, sigma_tail)
-
-    return Q_num / M * (c * c) / G_N, r_bar  # convert to physical units
+    sigma = float(sol.sol(r_ref)[idx_sigma])
+    r_E = r_ref * np.sqrt(F(sigma, xi) / M2)
+    Q_num = canonical_field(sigma, xi) / _tail_shape(r_E, M_kg * G_N / (c * c))
+    Q_num *= np.exp(np.sqrt(m2) * r_ref)
+    return Q_num / M * (c * c) / G_N, (r_ref if lmbda != 0.0 else None)
 
 
 # Integrator wrapper (returns OdeResult, μ² log, and R_* in meters)
@@ -280,13 +265,11 @@ def integrate_star(
 
     if stop_at_2r:
         ev_2R = events.double_radius()
-        t_eval = np.linspace(r0, r_max, 1000)
 
         sol = solve_ivp(
             tov,
             r_span,
             y0,
-            t_eval=t_eval,
             dense_output=True,
             method=method,
             rtol=1e-8,
