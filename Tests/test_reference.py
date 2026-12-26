@@ -16,10 +16,13 @@ import os
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 
+import numpy as np
+from scipy.integrate import solve_ivp
+
 from Utils.core import solve_model
 from Utils.params import M, SM, rho0_heavyS, rho0_lightS
 from Utils.EOS import p_SLy4, rho_SLy4
-from Utils.analysis import adm_mass_from_sol, integrate_star
+from Utils.analysis import adm_mass_from_sol, integrate_star, running_charge
 
 # (rho0, xi, lambda, mu [eV]) -> {n: (sigma0/M_Pl, ADM/Msun, Q/ADM)}; None = not compared
 REFERENCE = {
@@ -89,6 +92,30 @@ def test_gr_limit():
         assert abs(R_star / 1e3 / radius - 1.0) < 1e-3
 
 
+def test_running_charge():
+    """Closed form against Q'' - Q' = Q^3 (lambda = 1, M = 0, prime = d/dln r)."""
+    # inwards from Q^2 = 0.01, where the series for the rate is good to 1e-4; the
+    # growing mode dies out in this direction
+    w = 0.01
+    at_half = lambda x, y: y[0] ** 2 - 0.5
+    at_half.terminal = True
+    sol = solve_ivp(
+        lambda x, y: [y[1], y[1] + y[0] ** 3],
+        (0.0, -100.0),
+        [np.sqrt(w), -np.sqrt(w) * (w - 3 * w**2 + 24 * w**3)],
+        method="DOP853", rtol=1e-11, atol=1e-14, dense_output=True, events=at_half,
+    )
+    x = np.linspace(sol.t[-1], 0.0, 200)
+    exact = sol.sol(x)[0]
+    closed = running_charge(np.exp(x - x[0]), exact[0], 1.0, 1.0)
+    assert np.max(np.abs(closed / exact - 1.0)) < 0.016
+
+    # small coupling: the usual logarithm
+    r = np.geomspace(1e-2, 1e10, 50)
+    log = 2.0 / np.sqrt(1.0 + 2.0 * 1e-8 * 4.0 * np.log(r))
+    assert np.max(np.abs(running_charge(r, 2.0, 1.0, 1e-8) / log - 1.0)) < 1e-7
+
+
 def test_scalarized_solutions():
     with ProcessPoolExecutor(max_workers=2) as ex:
         for case, found in zip(REFERENCE, ex.map(_solve, REFERENCE)):
@@ -98,5 +125,7 @@ def test_scalarized_solutions():
 if __name__ == "__main__":
     test_gr_limit()
     print("GR limit: OK")
+    test_running_charge()
+    print("Running charge: OK")
     test_scalarized_solutions()
     print("Scalarized solutions: OK")

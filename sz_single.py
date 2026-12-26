@@ -130,7 +130,7 @@ def sigma_over_M_coulomb(r_km, *, entry, **_):
 
 
 def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
-    """Log-improved quartic tail in the same units as sigma.png."""
+    """Quartic tail Q(r)/r, with the running charge, in the same units as sigma.png."""
     r_m = np.asarray(r_km, dtype=float) * 1e3
     return (
         sigma_tail(
@@ -190,7 +190,7 @@ extra_plot_functions = [
     #   "plot": "sigma",
     #   "function": sigma_over_M_quartic_tail,
     #   "per_entry": True,
-    #   "label": r"\frac{Q}{r \, \sqrt{1+2\lambda Q^2\,\ln(r/\bar{r})}}",
+    #   "label": r"Q(r)/r",
     #   "color": "tab:red",
     # },
     {

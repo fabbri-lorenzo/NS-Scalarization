@@ -88,6 +88,45 @@ def _tail_shape(r, M_len):
     return -np.log1p(-2.0 * M_len / r) / (2.0 * M_len)
 
 
+def _running_rate(w):
+    """-dln|Q|/dln r of a quartic tail, with w = lambda Q^2 (see running_charge)."""
+    return (np.sqrt(1.0 + 12.0 * w) - 1.0) / 6.0
+
+
+def running_charge(r, Q, r_bar, lmbda, M_len=0.0):
+    """
+    Charge Q(r) of a quartic tail varphi = Q(r) h(r), from its value Q at r_bar.
+
+    With x = ln r - 2M/r and prime = d/dx, the static equation outside the star is
+    Q'' - Q' = lambda Q^3 to first order in M/r. Its decaying solutions have
+    Q' = -Q G(lambda Q^2) with G + G^2 + 2 w G dG/dw = w, that is
+
+        G(w) = w - 3 w^2 + 24 w^3 - ... ~ [sqrt(1 + 12 w) - 1]/6,
+
+    within 6% of the exact rate up to w = 0.5, the largest value at 250 km in the
+    scans. This integrates to
+
+        x - x_bar = I(s) - I(s_bar),   s = sqrt(1 + 12 lambda Q^2),
+        I(s) = 3/(s - 1) + (3/2) ln[(s + 1)/(s - 1)],
+
+    and for lambda Q^2 << 1 to Q/sqrt(1 + 2 lambda Q^2 (x - x_bar)).
+    """
+    r = np.asarray(r, dtype=float)
+    w_bar = lmbda * Q**2
+    s_bar = np.sqrt(1.0 + 12.0 * w_bar)
+    # x - x_bar on a grid in d = ln[Q(r)/Q]. In this form I(s) - I(s_bar) keeps its
+    # digits when lambda Q^2 is tiny.
+    d = np.linspace(8.0, -8.0, 32001)
+    s = np.sqrt(1.0 + 12.0 * w_bar * np.exp(2.0 * d))
+    x = (
+        np.expm1(-2.0 * d) * (s + 1.0) * (s_bar + 1.0) / (4.0 * w_bar * (s + s_bar))
+        + 3.0 * np.log((s + 1.0) / (s_bar + 1.0))
+        - 3.0 * d
+    )
+    x_r = np.log(r / r_bar) - 2.0 * M_len * (1.0 / r - 1.0 / r_bar)
+    return Q * np.exp(np.interp(x_r, x, d, left=np.nan, right=np.nan))
+
+
 def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
     """
     Shooting residual for nu = 0: how far the state at r is from the decaying
@@ -95,14 +134,10 @@ def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
 
         delta = varphi' - varphi [h'/h - m/sqrt(1 - 2M/r) - G(w)/r]
 
-    with w = lambda (varphi/h)^2. For xi*sigma << M and M/r -> 0 this is
-    sigma' + (sigma/r)(1 + m r + lambda sigma^2 r^2). The stellar mass is read
+    with w = lambda (varphi/h)^2 and G the rate at which the charge of a quartic
+    tail runs (running_charge). For xi*sigma << M and M/r -> 0 this is
+    sigma' + (sigma/r)[1 + m r + G(lambda sigma^2 r^2)]. The stellar mass is read
     from the state itself, so it does not have to be known before shooting.
-
-    G(w) = w - 3 w^2 + 24 w^3 - ... is the slow decay of u = r*varphi under
-    u'' = lambda u^3/r^2, i.e. dln u/dln r = -G. The leading log, G = w, needs
-    w << 1, but at large lambda and xi = 100 w is still 0.2-0.3 at 250 km, where
-    it is 40-50% too large. The closed form below is within 5% there.
     """
     f, fp = F(sigma, xi) / M2, dF_dsigma(sigma, xi) * dsigma / M2
     r_E = r * np.sqrt(f)
@@ -113,27 +148,27 @@ def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
     h = _tail_shape(r_E, M_len)
     g_tt = 1.0 - 2.0 * M_len / r_E
     dh = -1.0 / (r_E**2 * g_tt)
-    w = lmbda * (varphi / h) ** 2
-    G_w = (np.sqrt(1.0 + 12.0 * w) - 1.0) / 6.0
-    return dvarphi - varphi * (dh / h - np.sqrt(m2 / g_tt) - G_w / r_E)
+    rate = _running_rate(lmbda * (varphi / h) ** 2)
+    return dvarphi - varphi * (dh / h - np.sqrt(m2 / g_tt) - rate / r_E)
 
 
 def sigma_tail(r, Q_kg, M_kg, xi, m2=0.0, lmbda=0.0, r_bar=None):
     """
     Analytic exterior sigma(r) for a given charge, to overlay on the numerics:
 
-        varphi = Q h(r) e^{-m r} / sqrt(1 + 2 lambda Q^2 ln(r/r_bar)),
+        varphi = Q h(r) e^{-m r},
 
     mapped back from varphi to sigma. Exact outside the star for V = 0. For
-    lambda != 0 it is the leading log, good near r_bar only (see tail_residual).
+    lambda != 0 the charge runs with r: Q is its value at r_bar and Q(r) comes
+    from running_charge().
     """
     r = np.asarray(r, dtype=float)
     Q = Q_kg * M * G_N / (c * c)
     M_len = M_kg * G_N / (c * c)
     with np.errstate(divide="ignore", invalid="ignore"):
-        varphi = Q * _tail_shape(r, M_len) * np.exp(-np.sqrt(m2) * r)
         if lmbda != 0.0:
-            varphi = varphi / np.sqrt(1.0 + 2.0 * lmbda * Q**2 * np.log(r / r_bar))
+            Q = running_charge(r, Q, r_bar, lmbda, M_len)
+        varphi = Q * _tail_shape(r, M_len) * np.exp(-np.sqrt(m2) * r)
     s_max = 0.5 * M if xi >= 0.0 else min(0.5, 0.9 / np.sqrt(-xi)) * M  # F > 0
     grid = np.linspace(0.0, s_max, 2001)
     varphi_grid = np.array([canonical_field(g, xi) for g in grid])
@@ -227,10 +262,9 @@ def scal_charge_from_sol(
              field and h(r) = (1 + M/r + ...)/r.
                V = 0   : the same number at any r_ref outside the star.
                μ != 0  : the Yukawa factor is divided out.
-               λ != 0  : Q runs as dQ/dln r = -λ Q^3, so r_ref is part of the
-                         definition. In Q/(r sqrt(1 + 2 λ Q^2 ln(r/r_bar))) the
-                         pair (Q, r_bar) is one parameter, not two: a fit of
-                         both just returns its starting guess.
+               λ != 0  : Q runs with r (running_charge), so r_ref is part of the
+                         definition. The pair (Q, r_bar) is one parameter, not
+                         two: a fit of both just returns its starting guess.
     ν != 0:  Yukawa tail around the vacuum, median over a window.
 
     Returns (Q, r_bar); r_bar is r_ref when λ != 0 and None otherwise.
