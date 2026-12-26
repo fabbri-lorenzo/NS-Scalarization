@@ -9,7 +9,9 @@ M2 = (c**4) / (8 * np.pi * G_N)  # Planck mass squared in Kg m /s^2
 M = np.sqrt(M2)  # Planck mass  (~2 * 10^21 in SI)
 Lambda = 0.0  # Cosmological constant in m^-2 * M^2
 rho0_lightS = 8.1e17  # Density in Kg/m^3
-rho0_heavyS = 3.4e18  # Density in Kg/m^3
+# 2.02 Msun with SLy4. The maximum mass, 2.05 Msun, is reached at 2.86e18: denser
+# stars (3.4e18 before) are unstable already in GR.
+rho0_heavyS = 2.2e18  # Density in Kg/m^3
 # Lambda = 1e-52 *M2  # Cosmological constant in m^-2 * M^2
 
 # --- EMG parameters ---

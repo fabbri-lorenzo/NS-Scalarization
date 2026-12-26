@@ -106,8 +106,8 @@ def sci_cdot(y, pos):
 
 
 KNOWN_GR_MASSES = {
-    "light": 1.12,
-    "heavy": 2.08,
+    "light": 1.14,
+    "heavy": 2.02,
 }
 
 

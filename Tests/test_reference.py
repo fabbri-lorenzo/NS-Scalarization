@@ -27,7 +27,7 @@ REFERENCE = {
     (rho0_lightS, 2.5, 0.0, 0.0): {},
     (rho0_lightS, -0.25, 1e-60, 0.0): {},
     (rho0_lightS, 5.0, 0.0, 0.0): {0: (1.067080e-1, 1.0634, 0.43228)},
-    (rho0_heavyS, 10.0, 0.0, 0.0): {0: (2.232070e-2, 2.0853, 0.12053)},
+    (rho0_heavyS, 10.0, 0.0, 0.0): {0: (8.921354e-2, 2.1588, 0.23040)},
     (rho0_lightS, 100.0, 0.0, 0.0): {
         0: (3.710837e-2, 1.0463, 0.59796),
         1: (1.614998e-2, 1.0783, -0.054546),
@@ -43,7 +43,7 @@ REFERENCE = {
 }
 
 # rho0 -> (M/Msun, R/km) without scalar field
-GR_LIMIT = {rho0_lightS: (1.13612, 11.7826), rho0_heavyS: (2.03853, 9.6481)}
+GR_LIMIT = {rho0_lightS: (1.13612, 11.7826), rho0_heavyS: (2.01965, 10.4667)}
 
 TOL_SIGMA0, TOL_MASS, TOL_CHARGE = 1e-3, 1e-3, 3e-3
 
