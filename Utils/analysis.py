@@ -1,6 +1,6 @@
-from scipy.integrate import quad, solve_ivp
+from scipy.integrate import solve_ivp
 import numpy as np
-from Utils.TOV import F, dF_dsigma, initial_conditions, make_tov, StoppingConditions
+from Utils.TOV import initial_conditions, make_tov, StoppingConditions
 from Utils.params import c, G_N, M, M2
 from Utils.graphics_single import custom_print
 
@@ -42,45 +42,46 @@ def node_count_to_2R(sol, R_star_m, target, idx_sigma=2, n_points=2000):
     return count_nodes_sigma(sol.sol(r)[idx_sigma], target)
 
 
-def einstein_mass(r, Psi, sigma, dsigma, xi):
+def tail_radius(r_min, xi, lmbda, rho0, m2_vac=0.0):
     """
-    Einstein-frame mass function [m] from the Jordan-frame state at r:
+    Radius r_max [m] where the tail is imposed and the mass and charge are read.
 
-        m(r) = (r sqrt(F)/2M) * [1 - (1 + r F'/2F)^2 * exp(-2 Psi)]
+    The far-field expressions hold for xi*sigma << M. Close to the star this can
+    fail: at xi = 100 the n = 0 solution of the light star still has
+    xi*sigma/M = 0.3 at 300 km, and there -r^2 Psi' exp(-2 Psi) is 23% below the
+    ADM mass. The mass still missing at r is about (1 + 4 xi) Q^2/2r. In the
+    solutions Q < 1 km * sigma_l/M, with sigma_l the value of sigma0 when the
+    quartic force dominates (sigma_l = M for small lambda), so that
+
+        r_max = 2000 km * |xi| * sigma_l/M
+
+    gives xi*sigma/M < 5e-4 and the mass within 0.1%. It is never smaller than
+    r_min. At large lambda, where the charge is tiny, it stays there: an error in
+    sigma0 grows like r, and r_max could not be pushed much further.
     """
-    F_val = F(sigma, xi)
-    stretch = 1.0 + r * dF_dsigma(sigma, xi) * dsigma / (2.0 * F_val)
-    return 0.5 * r * np.sqrt(F_val / M2) * (1.0 - stretch**2 * np.exp(-2.0 * Psi))
+    s_l = 1.0
+    if lmbda > 0.0:
+        s_l = min(1.0, np.sqrt(abs(xi) * rho0 * c * c / (M2 * lmbda)) / M)
+    r_max = max(r_min, 2e6 * abs(xi) * s_l)
+    if m2_vac > 0.0:
+        # The growing solution gains e^{2 m r} on the Yukawa tail, so rounding
+        # errors take over for m*r_max >> 10. Four Compton lengths are enough.
+        r_max = min(r_max, 1.5e4 + 4.0 / np.sqrt(m2_vac))
+    return r_max
 
 
-def adm_mass_from_sol(sol, xi):
-    """
-    ADM mass [kg]: Einstein-frame mass function at the last radius.
+def mass_from_metric(r, Psi):
+    """Schwarzschild parameter [m] that matches the metric at r: e^{-2 Psi} = 1 - 2M/r."""
+    return -0.5 * r * np.expm1(-2.0 * Psi)
 
-    The Jordan-frame estimator -r^2 Psi' exp(-2 Psi) used before still misses
-    about (1 + 4 xi) Q^2/2r at finite r, because F'' and F'/r source the metric
-    outside the star: 23% of the mass for the light star at xi = 100 and
-    r = 275 km. In the Einstein frame only Q^2/4r is left (below 0.1%).
-    """
+
+def adm_mass_from_sol(sol, xi, m2=0.0, lmbda=0.0, nu=0.0):
+    """ADM mass [kg]: M = -r^2 Psi' exp(-2 Psi) at the last radius (see tail_radius)."""
+    r = float(sol.t[-1])
     _, Psi, sigma, dsigma = (float(v) for v in sol.y[:, -1])
-    return einstein_mass(float(sol.t[-1]), Psi, sigma, dsigma, xi) * (c * c) / G_N
-
-
-def canonical_field(sigma, xi):
-    """
-    Einstein-frame field with canonical kinetic term, in the units of sigma:
-
-        varphi = Int_0^sigma sqrt(M^2 (F + 6 xi^2 s^2)) / F ds
-
-    It equals sigma as long as xi*sigma << M. At xi = 100 the light star still
-    has xi*sigma/M ~ 0.3 at 300 km, so sigma itself is not yet Q/r there.
-    """
-
-    def dvarphi(u):
-        f = 1.0 + xi * u * u
-        return np.sqrt(f + 6.0 * (xi * u) ** 2) / f
-
-    return M * quad(dvarphi, 0.0, sigma / M, epsabs=0.0, epsrel=1e-10)[0]
+    vacuum = make_tov(1.0, 1.0, None, xi, m2, lmbda, nu)
+    dPsi = vacuum(r, [0.0, Psi, sigma, dsigma])[1]
+    return -(r**2) * dPsi * np.exp(-2.0 * Psi) * (c * c) / G_N
 
 
 def _tail_shape(r, M_len):
@@ -95,7 +96,7 @@ def _running_rate(w):
 
 def running_charge(r, Q, r_bar, lmbda, M_len=0.0):
     """
-    Charge Q(r) of a quartic tail varphi = Q(r) h(r), from its value Q at r_bar.
+    Charge Q(r) of a quartic tail sigma = Q(r) h(r), from its value Q at r_bar.
 
     With x = ln r - 2M/r and prime = d/dx, the static equation outside the star is
     Q'' - Q' = lambda Q^3 to first order in M/r. Its decaying solutions have
@@ -127,39 +128,33 @@ def running_charge(r, Q, r_bar, lmbda, M_len=0.0):
     return Q * np.exp(np.interp(x_r, x, d, left=np.nan, right=np.nan))
 
 
-def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
+def tail_residual(r, Psi, sigma, dsigma, m2, lmbda):
     """
     Shooting residual for nu = 0: how far the state at r is from the decaying
     exterior solution of sigma_tail(). Same units as sigma'.
 
-        delta = varphi' - varphi [h'/h - m/sqrt(1 - 2M/r) - G(w)/r]
+        delta = sigma' - sigma [h'/h - m/sqrt(1 - 2M/r) - G(w)/r]
 
-    with w = lambda (varphi/h)^2 and G the rate at which the charge of a quartic
-    tail runs (running_charge). For xi*sigma << M and M/r -> 0 this is
-    sigma' + (sigma/r)[1 + m r + G(lambda sigma^2 r^2)]. The stellar mass is read
-    from the state itself, so it does not have to be known before shooting.
+    with w = lambda (sigma/h)^2 and G the rate at which the charge of a quartic
+    tail runs (running_charge). For M/r -> 0 this is
+    sigma' + (sigma/r)[1 + m r + G(lambda sigma^2 r^2) + M/r]. The stellar mass is
+    read from the state itself, so it does not have to be known before shooting.
     """
-    f, fp = F(sigma, xi) / M2, dF_dsigma(sigma, xi) * dsigma / M2
-    r_E = r * np.sqrt(f)
-    dr_E = np.sqrt(f) * (1.0 + r * fp / (2.0 * f))
-    dvarphi = dsigma * np.sqrt(f + 6.0 * (xi * sigma / M) ** 2) / f / dr_E
-    varphi = canonical_field(sigma, xi)
-    M_len = einstein_mass(r, Psi, sigma, dsigma, xi)
-    h = _tail_shape(r_E, M_len)
-    g_tt = 1.0 - 2.0 * M_len / r_E
-    dh = -1.0 / (r_E**2 * g_tt)
-    rate = _running_rate(lmbda * (varphi / h) ** 2)
-    return dvarphi - varphi * (dh / h - np.sqrt(m2 / g_tt) - rate / r_E)
+    M_len = mass_from_metric(r, Psi)
+    h = _tail_shape(r, M_len)
+    g_tt = 1.0 - 2.0 * M_len / r
+    dh = -1.0 / (r**2 * g_tt)
+    rate = _running_rate(lmbda * (sigma / h) ** 2)
+    return dsigma - sigma * (dh / h - np.sqrt(m2 / g_tt) - rate / r)
 
 
-def sigma_tail(r, Q_kg, M_kg, xi, m2=0.0, lmbda=0.0, r_bar=None):
+def sigma_tail(r, Q_kg, M_kg, m2=0.0, lmbda=0.0, r_bar=None):
     """
     Analytic exterior sigma(r) for a given charge, to overlay on the numerics:
 
-        varphi = Q h(r) e^{-m r},
+        sigma = Q h(r) e^{-m r},   for xi*sigma << M.
 
-    mapped back from varphi to sigma. Exact outside the star for V = 0. For
-    lambda != 0 the charge runs with r: Q is its value at r_bar and Q(r) comes
+    For lambda != 0 the charge runs with r: Q is its value at r_bar and Q(r) comes
     from running_charge().
     """
     r = np.asarray(r, dtype=float)
@@ -168,11 +163,7 @@ def sigma_tail(r, Q_kg, M_kg, xi, m2=0.0, lmbda=0.0, r_bar=None):
     with np.errstate(divide="ignore", invalid="ignore"):
         if lmbda != 0.0:
             Q = running_charge(r, Q, r_bar, lmbda, M_len)
-        varphi = Q * _tail_shape(r, M_len) * np.exp(-np.sqrt(m2) * r)
-    s_max = 0.5 * M if xi >= 0.0 else min(0.5, 0.9 / np.sqrt(-xi)) * M  # F > 0
-    grid = np.linspace(0.0, s_max, 2001)
-    varphi_grid = np.array([canonical_field(g, xi) for g in grid])
-    return np.sign(varphi) * np.interp(np.abs(varphi), varphi_grid, grid, right=np.nan)
+        return Q * _tail_shape(r, M_len) * np.exp(-np.sqrt(m2) * r)
 
 
 def tail_charge_yukawa(
@@ -241,7 +232,6 @@ def tail_charge_yukawa(
 
 def scal_charge_from_sol(
     sol,
-    xi,
     m2,
     lmbda,
     nu,
@@ -258,13 +248,11 @@ def scal_charge_from_sol(
     coupling bounded by pulsar timing. If sigma is measured in G = 1 units
     instead, |Q/M_ADM| = |alpha_A|/sqrt(4 pi), a factor sqrt(8 pi) smaller.
 
-    ν == 0:  Q = varphi(r_ref) e^{m r_ref} / h(r_ref), with varphi the canonical
-             field and h(r) = (1 + M/r + ...)/r.
-               V = 0   : the same number at any r_ref outside the star.
-               μ != 0  : the Yukawa factor is divided out.
-               λ != 0  : Q runs with r (running_charge), so r_ref is part of the
-                         definition. The pair (Q, r_bar) is one parameter, not
-                         two: a fit of both just returns its starting guess.
+    ν == 0:  Q = sigma e^{m r} / h(r) at the last radius, where xi*sigma << M, with
+             h(r) = (1 + M/r + ...)/r. If λ != 0 the charge runs with r, and the
+             value at r_ref is quoted, from running_charge(). Then r_ref is part of
+             the definition: the pair (Q, r_bar) is one parameter, not two, and a
+             fit of both just returns its starting guess.
     ν != 0:  Yukawa tail around the vacuum, median over a window.
 
     Returns (Q, r_bar); r_bar is r_ref when λ != 0 and None otherwise.
@@ -278,11 +266,15 @@ def scal_charge_from_sol(
         )
         return Q_num / M * (c * c) / G_N, None
 
-    sigma = float(sol.sol(r_ref)[idx_sigma])
-    r_E = r_ref * np.sqrt(F(sigma, xi) / M2)
-    Q_num = canonical_field(sigma, xi) / _tail_shape(r_E, M_kg * G_N / (c * c))
-    Q_num *= np.exp(np.sqrt(m2) * r_ref)
-    return Q_num / M * (c * c) / G_N, (r_ref if lmbda != 0.0 else None)
+    # running_charge() has no mass term: with both terms, read Q at r_ref itself
+    r = r_ref if (m2 > 0.0 and lmbda != 0.0) else float(sol.t[-1])
+    M_len = M_kg * G_N / (c * c)
+    Q_num = float(sol.sol(r)[idx_sigma]) / _tail_shape(r, M_len)
+    Q_num *= np.exp(np.sqrt(m2) * r)
+    if lmbda == 0.0:
+        return Q_num / M * (c * c) / G_N, None
+    Q_num = float(running_charge(r_ref, Q_num, r, lmbda, M_len))
+    return Q_num / M * (c * c) / G_N, r_ref
 
 
 # Integrator wrapper (returns OdeResult, μ² log, and R_* in meters)
@@ -361,8 +353,15 @@ def integrate_star(
         else:
             t_eval = None
 
-        # sigma0 can be as small as 1e-16 M at large lambda: scale its tolerance
-        atol = [1e-8, 1e-10, 1e-11 * abs(sigma0) + 1e-300, 1e-15 * abs(sigma0) + 1e-300]
+        # sigma0 can be as small as 1e-16 M at large lambda: scale its tolerance. Far
+        # from the star Psi and sigma fall like 1/r, and sigma' like 1/r^2.
+        far = min(1.0, 3e5 / r_max)
+        atol = [
+            1e-8,
+            1e-10 * far,
+            1e-11 * far * abs(sigma0) + 1e-300,
+            1e-15 * far**2 * abs(sigma0) + 1e-300,
+        ]
         sol = solve_ivp(
             tov,
             r_span,

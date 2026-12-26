@@ -44,6 +44,7 @@ from Utils.analysis import (
     node_count_to_2R,
     adm_mass_from_sol,
     scal_charge_from_sol,
+    tail_radius,
 )
 
 
@@ -83,6 +84,11 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
         ``max_plot_modes`` : optional positive integer limiting how many
             accepted mode numbers are sent to the plotting routines.
+
+        ``r_max`` : radius (m) where the tail is imposed and the mass and the
+            charge are read (default 300 km). It is increased if ξσ is not small
+            there and reduced for a massive field, see
+            :func:`Utils.analysis.tail_radius`.
 
         ``r_ref`` : radius (m) at which the scalar charge is quoted; part of
             its definition when λ ≠ 0 (default 250 km).
@@ -169,16 +175,11 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
     # Integration radial domain
     r0 = 1e-2  # m
-    r_max = r_max_val  # m
     # V'' at the vacuum the field relaxes to: 0, or sigma^2 = nu^2 - m^2/lambda
     m2_vac = m2_val - lmbda_val_SI * nu_val_SI**2
     m2_vac = m2_vac if m2_vac >= 0.0 else -2.0 * m2_vac
-    if m2_vac > 0.0:
-        # The growing solution gains e^{2 m r} on the Yukawa tail, so rounding
-        # errors take over for m*r_max >> 10. Four Compton lengths are enough.
-        r_max = min(r_max, 1.5e4 + 4.0 / np.sqrt(m2_vac))
-    # Radius at which the scalar charge is quoted. It matters when lambda != 0,
-    # where the charge runs with r.
+    r_max = tail_radius(r_max_val, xi_val, lmbda_val_SI, rho0, m2_vac)
+    # Radius at which the scalar charge is quoted when lambda != 0: there it runs with r.
     r_ref = min(float(params.get("r_ref", 2.5e5)), r_max)
 
     # ---------- 1) bracket the solutions ----------
@@ -412,7 +413,9 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
             r_star_km = (R_star_m / 1e3) if (R_star_m is not None) else float("nan")
 
-            ADM_mass = adm_mass_from_sol(sol_bnd, xi_val)
+            ADM_mass = adm_mass_from_sol(
+                sol_bnd, xi_val, m2_val, lmbda_val_SI, nu_val_SI
+            )
             if not np.isfinite(ADM_mass) or ADM_mass <= 0.0:
                 custom_print(
                     f"[REJECT] n={n}: discarded solution with ADM mass / M_sun = {ADM_mass/SM:.2e}",
@@ -421,7 +424,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
                 continue
 
             scalar_charge, r_bar = scal_charge_from_sol(
-                sol_bnd, xi_val, m2_val, lmbda_val_SI, nu_val_SI, ADM_mass, r_ref
+                sol_bnd, m2_val, lmbda_val_SI, nu_val_SI, ADM_mass, r_ref
             )
             # determine vacuum sign of this solution
             if nu_val != 0.0:

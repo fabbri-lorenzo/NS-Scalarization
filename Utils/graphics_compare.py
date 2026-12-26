@@ -14,6 +14,7 @@ from Utils.graphics_single import (
     nu_line,
     _extract_mode_and_sign,
     _signed_label,
+    _plot_end,
     _resample_sol_component,
 )
 
@@ -280,7 +281,7 @@ def plotResults_compare(
 
             for e in entries:
                 sol = e["sol"]
-                r_plot_m = np.linspace(sol.t[0], sol.t[-1], n_resample)
+                r_plot_m = np.linspace(sol.t[0], _plot_end(sol), n_resample)
                 p_plot = _resample_sol_component(sol, idx=0, r_plot=r_plot_m)
 
                 n_val, vac_sign = _extract_mode_and_sign(e, nu)
@@ -508,7 +509,7 @@ def plotResults_compare(
 
             for e in entries:
                 sol = e["sol"]
-                r_plot_m = np.linspace(sol.t[0], sol.t[-1], n_resample)
+                r_plot_m = np.linspace(sol.t[0], _plot_end(sol), n_resample)
                 sigma_plot = _resample_sol_component(sol, idx=2, r_plot=r_plot_m)
 
                 n_val, vac_sign = _extract_mode_and_sign(e, nu)

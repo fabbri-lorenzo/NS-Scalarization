@@ -60,7 +60,7 @@ method = "DOP853"
 tail = (250_000, 300_000)  # r region to fit into, meters
 n_int_points = 1000  # number of points to use for integration
 n_coarse = 31  # number of points to use for coarse integration
-r_max = 3e5  # maximum radius for integration (km)
+r_max = 3e5  # radius (m) where the tail is imposed; tail_radius() increases it at large xi
 
 # Shooting parameters
 a, b = 1e-10 * M, M  # bracket for σ₀
@@ -73,6 +73,12 @@ if (lmbda != 0.0) and (nu_ev_to_SI(nu)**2 > m_ev_to_SI(m)**2 / lmbda_to_SI(lmbda
 rel_cut = 1e-2
 
 
+def _fit_window(r):
+    """Part of the tail between tail[0] and tail[1]; r_max can be smaller for a massive field."""
+    r_end = min(tail[1], r[-1])
+    return (r >= r_end * tail[0] / tail[1]) & (r <= r_end)
+
+
 def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
     """Asymptotic sigma/M = Q/r for the mode represented by entry."""
     sol = entry.get("sol")
@@ -82,7 +88,7 @@ def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
 
     r = sol.t
     # Auto-estimate initial guess from a simple 1/r Coulomb-like fit
-    mask = r >= r[-1] * tail[0] / tail[1]  # r_max is smaller for a massive field
+    mask = _fit_window(r)
     r_fit = r[mask]
     sigma_fit = sol.y[2][mask]
     sigmap_fit = sol.y[3][mask]
@@ -113,7 +119,7 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     r = sol.t
 
     # Isolate the same safe window for the simple median estimator
-    mask = r >= r[-1] * tail[0] / tail[1]  # r_max is smaller for a massive field
+    mask = _fit_window(r)
     r_fit = r[mask]
     sigmap_fit = sol.y[3][mask]
 
@@ -129,7 +135,7 @@ def sigma_over_M_coulomb(r_km, *, entry, **_):
     return entry["scalar_charge"] * G_N / (c * c) / r_m
 
 
-def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
+def sigma_over_M_quartic_tail(r_km, *, entry, lmbda, **_):
     """Quartic tail Q(r)/r, with the running charge, in the same units as sigma.png."""
     r_m = np.asarray(r_km, dtype=float) * 1e3
     return (
@@ -137,7 +143,6 @@ def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
             r_m,
             entry["scalar_charge"],
             entry["ADM_mass"],
-            xi,
             lmbda=lmbda_to_SI(lmbda),
             r_bar=entry["r_bar"],
         )
@@ -145,15 +150,18 @@ def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
     )
 
 
-def sigma_over_M_mass_tail(r_km, *, entry, xi, m, **_):
-    """Yukawa tail in the same units as sigma.png."""
+def sigma_over_M_mass_tail(r_km, *, entry, m, **_):
+    """Yukawa tail in the same units as sigma.png, matched to the field at tail[0].
+
+    The charge returned by the solver is read further out, at r_max. There it is up
+    to 2% smaller, because the metric makes the tail fall slightly faster than
+    e^{-m r}/r.
+    """
+    sol = entry["sol"]
+    r_bar = min(tail[0], sol.t[-1])
+    unit_tail = lambda r: sigma_tail(r, 1.0, entry["ADM_mass"], m2=m_ev_to_SI(m) ** 2)
     r_m = np.asarray(r_km, dtype=float) * 1e3
-    return (
-        sigma_tail(
-            r_m, entry["scalar_charge"], entry["ADM_mass"], xi, m2=m_ev_to_SI(m) ** 2
-        )
-        / M
-    )
+    return sol.sol(r_bar)[2] / unit_tail(r_bar) * unit_tail(r_m) / M
 
 
 # Optional functions to overlay on the generated plots.

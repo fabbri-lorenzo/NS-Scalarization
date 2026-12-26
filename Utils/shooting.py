@@ -101,7 +101,8 @@ def _shoot(
               decaying tail and otherwise has the sign of the growing solution.
     nodes   : zero crossings, including the one still ahead when sigma and delta
               have opposite signs at the end. Meaningful for ν = 0 only.
-    reached : False if the trajectory ran away or failed before r_max.
+    reached : False if the trajectory ran away or failed before r_max, or is not
+              asymptotically flat there.
     """
     sol, _, _ = integrate_star(
         s0,
@@ -127,22 +128,26 @@ def _shoot(
     ran_away = nu == 0.0 and sol.t_events[1].size > 0
     if ran_away:
         r_end, state = float(sol.t_events[1][0]), sol.y_events[1][0]
-    reached = r_end >= r_max * (1.0 - 1e-9)
     _, Psi, sigma_end, sigma_p_end = (float(v) for v in state)
     t_eff = _nearest_target_value(sigma_end, target)
+    # Psi ~ M/r_max is small on a decaying tail. With a potential and
+    # |xi| sigma^2 > M^2 the field settles at a constant instead, and its energy
+    # curves the metric: such a trajectory has no exterior either.
+    reached = r_end >= r_max * (1.0 - 1e-9) and abs(Psi) < 0.5
 
     if nu != 0.0:
         # Yukawa tail around the vacuum: m_eff^2 = V''(sigma_inf)
         m_eff = np.sqrt(max(0.0, m2 + lmbda * (3.0 * t_eff**2 - nu**2)))
         delta = sigma_p_end + (m_eff + 1.0 / r_max) * (sigma_end - t_eff)
     elif reached:
-        delta = tail_residual(r_max, Psi, sigma_end, sigma_p_end, xi, m2, lmbda)
+        delta = tail_residual(r_max, Psi, sigma_end, sigma_p_end, m2, lmbda)
     elif ran_away:
         # Only the sign is meaningful: it is the side the field runs away to. The
         # event fires at a turning point (sigma' = 0) or at a crossing (sigma = 0).
         delta = sigma_p_end + sigma_end / r_end
     else:
-        # The metric became singular first: no exterior, keep the side it ended on.
+        # Not asymptotically flat, or the metric became singular first: no exterior,
+        # keep the side it ended on.
         delta = sigma_end / r_end
 
     # Appending delta counts the crossing that still lies ahead, if there is one.

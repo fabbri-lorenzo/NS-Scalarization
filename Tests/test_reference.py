@@ -1,9 +1,10 @@
 """
 Regression test against solutions computed with a separate solver.
 
-The reference values come from an Einstein-frame integration in the areal radius
-that matches the V = 0 exterior analytically, so it has no r_max. They share only
-the SLy4 fit and the two central densities with this repository.
+This repository works in the Jordan frame. The reference values were computed once
+in the Einstein frame, where the V = 0 exterior is known analytically, so they do not
+depend on r_max; sigma0, the ADM mass and the charge are the same in both frames. The
+two calculations share only the SLy4 fit and the two central densities.
 
 Run from the repository root (a few minutes, two processes):
 
