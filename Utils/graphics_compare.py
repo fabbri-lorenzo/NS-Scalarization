@@ -208,6 +208,7 @@ def plotResults_compare(
     mu2_zoom=None,
     sigma_zoom=None,
     y_scales=None,
+    sigma_legend_kw=None,
 ):
     """
     Overlay plots for multiple parameter values (λ or μ).
@@ -539,7 +540,7 @@ def plotResults_compare(
     ax.tick_params(axis="x", which="minor", length=3, width=0.8)
     ax = plt.gca()
     linthresh = 1e-8
-    #_apply_y_scale(ax, y_scales["sigma"], linthresh=linthresh)
+    _apply_y_scale(ax, y_scales["sigma"], linthresh=linthresh)
 
     ax = plt.gca()
     ax.margins(y=0.05)  # 5% headroom
@@ -588,12 +589,10 @@ def plotResults_compare(
         )
 
     legend_handles = mode_handles + param_handles + star_handles
+    legend_style = dict(loc="upper right", bbox_to_anchor=(1, 0.9), frameon=True)
+    legend_style.update(sigma_legend_kw or {})
     plt.legend(
-        legend_handles,
-        [h.get_label() for h in legend_handles],
-        loc="upper right",
-        bbox_to_anchor=(1, 0.9),
-        frameon=True,
+        legend_handles, [h.get_label() for h in legend_handles], **legend_style
     )
 
     plt.grid(False)

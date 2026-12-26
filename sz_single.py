@@ -21,8 +21,10 @@ from concurrent.futures import ProcessPoolExecutor
 from scipy.optimize import curve_fit
 
 from Utils.params import (
+    G_N,
     M,
     SM,
+    c,
     lmbda_to_SI,
     m_ev_to_SI,
     nu_ev_to_SI,
@@ -121,6 +123,12 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     return scalar_charge / (M * r_m)
 
 
+def sigma_over_M_coulomb(r_km, *, entry, **_):
+    """sigma/M = Q/r with the charge returned by the solver (Q at r_bar if λ != 0)."""
+    r_m = np.asarray(r_km, dtype=float) * 1e3
+    return entry["scalar_charge"] * G_N / (c * c) / r_m
+
+
 def sigma_over_M_quartic_tail(r_km, *, entry, xi, lmbda, **_):
     """Log-improved quartic tail in the same units as sigma.png."""
     r_m = np.asarray(r_km, dtype=float) * 1e3
@@ -171,6 +179,13 @@ extra_plot_functions = [
         "label": r"Q/r",
         "color": "tab:blue",
     },
+    # {
+    #    "plot": "sigma",
+    #    "function": sigma_over_M_coulomb,
+    #    "per_entry": True,
+    #    "label": r"Q/r",
+    #    "color": "tab:blue",
+    # },
     # {
     #   "plot": "sigma",
     #   "function": sigma_over_M_quartic_tail,

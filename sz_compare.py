@@ -27,16 +27,16 @@ lmbda_fixed = 0.0  # used when comparing mus
 nu = 0.0
 method = "DOP853"
 
+# choose what to sweep: "lambda" or "mu"
+compare_param = "mu"
+
 # Y-axis scale for each comparison plot: "linear", "log", or "symlog".
-# Current historical behavior is pressure linear, mu2/sigma symlog.
+# sigma spans many decades when lambda is varied, not when mu is.
 plot_y_scales = {
     "pressure": "linear",
     "mu2": "linear",
-    "sigma": "log",
+    "sigma": "symlog" if compare_param == "lambda" else "linear",
 }
-
-# choose what to sweep: "lambda" or "mu"
-compare_param = "mu"
 
 # values to compare for each mode
 lmbda_1 = 0.0
@@ -211,6 +211,11 @@ def main():
             param=compare_param,
             title=title,
             y_scales=plot_y_scales,
+            sigma_legend_kw=(
+                dict(loc=(0.42, 0.61), bbox_to_anchor=None, ncol=2)  # between the curves
+                if compare_param == "lambda"
+                else None
+            ),
             # sigma_zoom={
             #    "xlim": (0.0, 0.1),
             #    "ylim": (1e-4, 5e-2),

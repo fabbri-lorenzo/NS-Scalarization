@@ -647,6 +647,8 @@ if __name__ == "__main__":
     #    markers=False,
     #    headroom_decades_top=2,
     #    headroom_decades_bottom=0,
+    #    x_range=(0.0, 1.1e-56),
+    #    bound_label_x=0.72,
     #    dpi=600,
     #    out_path="Results/QM_vs_lambda_xi100.png",
     # )
@@ -657,12 +659,25 @@ if __name__ == "__main__":
     #    nu=0.0,
     #    base_dir="Results_final/ULA/scan",
     #    include_modes=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    #    x_range=(0, 10),  # no solutions for -10 <= xi < 0
+    #    bound_label_x=0.27,
     #    plot_zooms=True,
+    #    manual_zoom_regions=[
+    #    {
+    #        "x_min": 8,
+    #        "x_max": 9,
+    #        "y_min": 0.2,
+    #        "y_max": 0.23,
+    #        "n_points": 5,
+    #        "only_star": "H",
+    #    }
+    #],
+    #    zoom_loc=(0.52, 0.36, 0.62, 0.36),
     #    markers=False,
-    #    headroom_decades_top=0,
+    #    headroom_decades_top=1,
     #    headroom_decades_bottom=0,
     #    dpi=600,
-    #    out_path="Results/QM_vs_xi_ULA.png",
+    #    out_path="Results/QM_vs_xi_ULA.pdf",
     # )
     #plot_scan_results(
     #    scan="xi_scan_lambda",
@@ -673,18 +688,11 @@ if __name__ == "__main__":
     #    include_modes=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
     #    markers=False,
     #    EMG_region=True,
+    #    x_range=(0, 10),  # no solutions for -10 <= xi < 0
+    #    bound_label_x=0.27,
+    #    legend_kw=dict(loc=(0.29, 0.235), ncol=2),
     #    headroom_decades_top=1,
     #    headroom_decades_bottom=0,
-    #    plot_zooms=True,
-    #    manual_zoom_regions=[
-    #    {
-    #        "x_min": -8,
-    #        "x_max": -7,
-    #        "y_min": 4.9e-3,
-    #        "y_max": 5.2e-3,
-    #        "n_points": 1,
-    #    }
-    #],
     #    dpi=600,
     #    out_path="Results/QM_vs_xi_EMG.png",
     #)

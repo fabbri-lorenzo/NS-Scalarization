@@ -101,8 +101,8 @@ def tail_residual(r, Psi, sigma, dsigma, xi, m2, lmbda):
 
     G(w) = w - 3 w^2 + 24 w^3 - ... is the slow decay of u = r*varphi under
     u'' = lambda u^3/r^2, i.e. dln u/dln r = -G. The leading log, G = w, needs
-    w << 1, but at large lambda and xi = 100 w is still 0.2-0.5 at 250 km, where
-    it is 40-70% too large. The closed form below is within 6% there.
+    w << 1, but at large lambda and xi = 100 w is still 0.2-0.3 at 250 km, where
+    it is 40-50% too large. The closed form below is within 5% there.
     """
     f, fp = F(sigma, xi) / M2, dF_dsigma(sigma, xi) * dsigma / M2
     r_E = r * np.sqrt(f)
