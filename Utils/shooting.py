@@ -1,7 +1,7 @@
 import numpy as np
-from Utils.params import c, M
+from Utils.params import c, M, M2
 from Utils.TOV import _sigma2_psi2
-from Utils.analysis import integrate_star
+from Utils.analysis import integrate_star, tail_residual
 from Utils.graphics_single import custom_print
 from scipy.optimize import brentq
 from concurrent.futures import ThreadPoolExecutor
@@ -91,25 +91,19 @@ def _bracket_root_worker(args):
     )
 
 
-def sigma_residual(
-    s0,
-    r0,
-    r_max,
-    p_eqState,
-    rho_eqState,
-    xi,
-    m2,
-    lmbda,
-    nu,
-    rho0,
-    frac_pc,
-    method,
-    idx_sigma=2,
-    idx_sigma_p=3,
-    target=0.0,
-    *,
-    return_details=False,
+def _shoot(
+    s0, r0, r_max, p_eqState, rho_eqState, xi, m2, lmbda, nu, rho0, frac_pc, method, target
 ):
+    """
+    Integrate one trajectory and return (delta, nodes, sigma_end, t_eff, reached).
+
+    delta   : boundary residual at r_max, in units of sigma'. It vanishes on the
+              decaying tail and otherwise has the sign of the growing solution.
+    nodes   : zero crossings, including the one still ahead when sigma and delta
+              have opposite signs at the end. Meaningful for ν = 0 only.
+    reached : False if the trajectory ran away or failed before r_max, or is not
+              asymptotically flat there.
+    """
     sol, _, _ = integrate_star(
         s0,
         p_eqState,
@@ -125,32 +119,136 @@ def sigma_residual(
         method=method,
         stop_at_2r=False,
         record_mu2=False,
+        stop_runaway=(nu == 0.0),
     )
-
-    sigma_end = float(sol.y[idx_sigma, -1])
-    sigma_p_end = float(sol.y[idx_sigma_p, -1])  # Extract the derivative
-
-    # --- Asymptotic Regime Evaluation ---
+    r_end, state = float(sol.t[-1]), sol.y[:, -1]
+    sigma = np.asarray(sol.y[2], dtype=float)
+    if not np.all(np.isfinite(state)):
+        raise ValueError(f"no valid trajectory for sigma0/M = {s0/M:.3e}")
+    ran_away = nu == 0.0 and sol.t_events[1].size > 0
+    if ran_away:
+        r_end, state = float(sol.t_events[1][0]), sol.y_events[1][0]
+    _, Psi, sigma_end, sigma_p_end = (float(v) for v in state)
     t_eff = _nearest_target_value(sigma_end, target)
+    # Psi ~ M/r_max is small on a decaying tail. With a potential and
+    # |xi| sigma^2 > M^2 the field settles at a constant instead, and its energy
+    # curves the metric: such a trajectory has no exterior either.
+    reached = r_end >= r_max * (1.0 - 1e-9) and abs(Psi) < 0.5
 
-    # 1) Massless case (V=0, meaning m2=0, lmbda=0, nu=0)
-    if m2 == 0.0 and nu == 0.0 and lmbda == 0.0:
-        # Matches sigma' + sigma / r = 0
-        delta = sigma_p_end + (sigma_end / r_max)
-
-    # 2) Pure quartic potential (lambda != 0)
-    elif lmbda != 0.0 and m2 == 0.0 and nu == 0.0:
-        delta = sigma_p_end + (sigma_end / r_max) * (
-            1 + lmbda * (sigma_end * r_max) ** 2
-        )
-
-    # 3) Massive field
+    if nu != 0.0:
+        # Yukawa tail around the vacuum: m_eff^2 = V''(sigma_inf)
+        m_eff = np.sqrt(max(0.0, m2 + lmbda * (3.0 * t_eff**2 - nu**2)))
+        delta = sigma_p_end + (m_eff + 1.0 / r_max) * (sigma_end - t_eff)
+    elif reached:
+        delta = tail_residual(r_max, Psi, sigma_end, sigma_p_end, m2, lmbda)
+    elif ran_away:
+        # Only the sign is meaningful: it is the side the field runs away to. The
+        # event fires at a turning point (sigma' = 0) or at a crossing (sigma = 0).
+        delta = sigma_p_end + sigma_end / r_end
     else:
-        m_eff = np.sqrt(m2 + 2 * lmbda * nu**2)
-        sigma_inf = t_eff
-        delta = sigma_p_end + (m_eff + 1.0 / r_max) * (sigma_end - sigma_inf)
-        
-    return (delta, sigma_end, t_eff) if return_details else delta
+        # Not asymptotically flat, or the metric became singular first: no exterior,
+        # keep the side it ended on.
+        delta = sigma_end / r_end
+
+    # Appending delta counts the crossing that still lies ahead, if there is one.
+    sign = np.sign(np.append(sigma, delta))
+    sign = sign[sign != 0.0]
+    nodes = int(np.count_nonzero(sign[1:] != sign[:-1]))
+    return float(delta), nodes, sigma_end, t_eff, reached
+
+
+def sigma_residual(
+    s0,
+    r0,
+    r_max,
+    p_eqState,
+    rho_eqState,
+    xi,
+    m2,
+    lmbda,
+    nu,
+    rho0,
+    frac_pc,
+    method,
+    idx_sigma=2,
+    target=0.0,
+    *,
+    return_details=False,
+):
+    delta, _, sigma_end, t_eff, reached = _shoot(
+        s0, r0, r_max, p_eqState, rho_eqState, xi, m2, lmbda, nu, rho0, frac_pc, method, target
+    )
+    if return_details:
+        return (delta if reached else np.inf), sigma_end, t_eff
+    return delta
+
+
+def bracket_modes(
+    r0,
+    r_max,
+    p_eqState,
+    rho_eqState,
+    xi,
+    m2,
+    lmbda,
+    rho0,
+    frac_pc,
+    method,
+    a,
+    b,
+    *,
+    per_decade=2,
+):
+    """
+    Bracket every scalarized solution in [a, b] by counting nodes (ν = 0).
+
+    The node count of a trajectory changes from n+1 to n exactly at the n-node
+    solution. Bisecting on that integer separates modes however close they are.
+    Looking for sign changes of the residual on a grid does not: two modes inside
+    one cell leave no sign change. At xi = 100 the n = 0 and n = 1 solutions of the
+    light star differ by only 0.07% in sigma0 once lambda > 1e-68.
+
+    Returns (brackets, S, N): one (u, v) per solution, plus the coarse samples.
+    """
+    if xi == 0.0:  # no curvature coupling, no instability
+        return [], np.array([a, b]), [0, 0]
+    if lmbda > 0.0:
+        # sigma0 scales as lambda^(-1/2). Above 1.4 s_l the quartic force wins
+        # everywhere in the star and sigma can only grow.
+        s_l = np.sqrt(abs(xi) * rho0 * c * c / (M2 * lmbda))
+        a, b = min(a, 1e-10 * s_l), min(b, 1.4 * s_l)
+    if xi < 0.0:
+        b = min(b, 0.98 * M / np.sqrt(-xi))  # F > 0
+
+    def nodes(s):
+        try:
+            return _shoot(
+                s, r0, r_max, p_eqState, rho_eqState, xi, m2, lmbda, 0.0, rho0, frac_pc, method, 0.0
+            )[1]
+        except Exception:
+            return None
+
+    S = np.geomspace(a, b, int(np.ceil(per_decade * np.log10(b / a))) + 1)
+    N = [nodes(float(s)) for s in S]
+
+    brackets = []
+    for i in range(len(S) - 1):
+        if N[i] is None or N[i + 1] is None:
+            continue
+        for n in range(min(N[i], N[i + 1]), max(N[i], N[i + 1])):
+            u, v, Nu, Nv = float(S[i]), float(S[i + 1]), N[i], N[i + 1]
+            while abs(Nu - Nv) != 1 and v / u - 1.0 > 1e-13:
+                mid = np.sqrt(u * v)
+                Nm = nodes(mid)
+                if Nm is None:
+                    break
+                if (Nm > n) == (Nu > n):
+                    u, Nu = mid, Nm
+                else:
+                    v, Nv = mid, Nm
+            if abs(Nu - Nv) == 1:
+                brackets.append((u, v))
+    return sorted(brackets), S, N
 
 
 def _eval_sigma_residuals_on_grid(
@@ -538,7 +636,9 @@ def find_root_brent(
     frac_pc,
     method,
     idx_sigma: int = 2,
-    rtol: float = 1e-12,
+    # An error in sigma0 grows by up to ~1e10 on the way to r_max at large
+    # lambda, so the root is needed to machine precision.
+    rtol: float = 4 * np.finfo(float).eps,
     maxiter: int = 1000,
     target=0.0,
 ):
@@ -585,22 +685,13 @@ def find_root_brent(
         return None, None, None, None
 
 
-def residual_accept(delta, sigma0, abs_threshold, tol_relative):
+def residual_accept(delta, sigma_end, t_eff, r_max, tol_relative):
     """
-    Check whether the actual shooting residual (delta) is acceptable.
-    Since delta is driven to 0 by Brentq in all regimes (Dirichlet or Robin),
-    we validate the residual directly.
+    Accept a root if the boundary residual is small compared with the field's own
+    slope at r_max, |sigma - sigma_inf|/r_max. Comparing delta (per metre) with
+    sigma0, as before, let every trajectory through.
     """
-
-    # Absolute check on the residual
-    if abs(delta) <= abs_threshold:
-        return True, "abs"
-
-    # Relative check on the residual against the central value scale
-    if (sigma0 != 0.0) and (abs(delta) / abs(sigma0) <= tol_relative):
-        return True, "rel"
-
-    return False, None
+    return abs(delta) * r_max <= tol_relative * abs(sigma_end - t_eff)
 
 
 def _nearest_target_value(sigma_rmax, target):
@@ -628,7 +719,6 @@ def probe_brackets(
     m2_val,
     lmbda_val,
     nu_val,
-    abs_threshold,
     tol_relative,
     merge_tol,
     target=0.0,
@@ -639,8 +729,8 @@ def probe_brackets(
 ):
     """
     Probe each sign-change bracket and return (s0_list, sigma_end_list), where
-    sigma_end_list contains σ(r_max) (not residuals). Near-duplicates are
-    merged within each vacuum branch when ν≠0.
+    sigma_end_list contains σ(r_max) (not residuals). Roots closer than
+    ``merge_tol`` (relative to σ0) are merged within each vacuum branch.
 
     Parameters
     ----------
@@ -665,19 +755,15 @@ def probe_brackets(
             )
             return
 
-        accept, reason = residual_accept(
-            delta=delta,
-            sigma0=s_star,
-            abs_threshold=abs_threshold,
-            tol_relative=tol_relative,
-        )
+        accept = residual_accept(delta, sigma_end, t_eff, r_max, tol_relative)
+        rel = abs(delta) * r_max / max(abs(sigma_end - t_eff), 1e-300)
 
         _, psi2 = _sigma2_psi2(s_star, p0, eps0, xi_val, m2_val, lmbda_val, nu_val)
         psi_ok = np.isfinite(psi2) and (psi2 > 0.0)
 
         if accept and psi_ok:
             custom_print(
-                f"ACCEPT σ0/M={s_star/M:.6e}  |residual|/M={abs(delta)/M:.3e}  Ψ2={psi2:.3e}  via={reason}",
+                f"ACCEPT σ0/M={s_star/M:.6e}  relative residual={rel:.1e}  Ψ2={psi2:.3e}",
                 color="green",
             )
             candidates.append(float(s_star))
@@ -694,7 +780,7 @@ def probe_brackets(
             if not psi_ok:
                 why.append(f"Ψ2≤0 (Ψ2={psi2:.3e})")
             custom_print(
-                f"REJECT σ0/M={s_star/M:.6e}  |residual|/M={abs(delta)/M:.3e} → {'; '.join(why) if why else 'unknown'}",
+                f"REJECT σ0/M={s_star/M:.6e}  relative residual={rel:.1e} → {'; '.join(why) if why else 'unknown'}",
                 color="red",
             )
 
@@ -758,7 +844,7 @@ def probe_brackets(
             group_sorted = sorted(group, key=lambda x: abs(x[0]))
             cur_s0, cur_r, cur_se = group_sorted[0]
             for s0, r0_c, se in group_sorted[1:]:
-                if abs(s0 - cur_s0) <= merge_tol:
+                if abs(s0 - cur_s0) <= merge_tol * abs(cur_s0):
                     if r0_c < cur_r:
                         cur_s0, cur_r, cur_se = s0, r0_c, se
                 else:

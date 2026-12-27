@@ -18,6 +18,7 @@ from matplotlib.ticker import (
     FixedLocator,
     NullLocator,
     NullFormatter,
+    ScalarFormatter,
     SymmetricalLogLocator,
 )
 from matplotlib.transforms import blended_transform_factory
@@ -25,6 +26,11 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes, mark_inset
 
 from Utils.params import M as M_CONST, hbar, c
 
+
+# PSR J1738+0333 bounds the coupling, |alpha_p - alpha_c| <~ 2e-3. The Q plotted
+# here is defined by sigma/M_Pl -> Q/r, for which |Q/M| = sqrt(2) |alpha|.
+# (|Q/M| = |alpha|/sqrt(4 pi) = 6e-4 holds for sigma in G = 1 units.)
+PSR_QM_BOUND = np.sqrt(2.0) * 2e-3
 
 # ---------- tick helpers ----------
 
@@ -424,6 +430,10 @@ def _add_zoom_insets(
         x0, x1 = region["x_min"], region["x_max"]
         y0, y1 = region["y_min"], region["y_max"]
 
+        # a manual region can ask for one star when both cross its x-window
+        only_star = region.get("only_star")
+        region_curves = [c for c in curves if only_star in (None, c["star"])]
+
         # Start from the detected region
         dx = max(x1 - x0, 1e-30)
         x0_sel = x0 - pad_x_frac * dx
@@ -435,7 +445,7 @@ def _add_zoom_insets(
         ymins_local = []
         ymaxs_local = []
 
-        for c in curves:
+        for c in region_curves:
             m = (
                 (c["x"] >= x0_sel)
                 & (c["x"] <= x1_sel)
@@ -462,7 +472,7 @@ def _add_zoom_insets(
         y0p = y0 - pad_y_frac * dy
         y1p = y1 + pad_y_frac * dy
 
-        for c in curves:
+        for c in region_curves:
             m = (
                 (c["x"] >= x0p)
                 & (c["x"] <= x1p)
@@ -480,14 +490,11 @@ def _add_zoom_insets(
 
         axins.set_xlim(x0p, x1p)
         axins.set_ylim(y0p, y1p)
-        from matplotlib.ticker import FormatStrFormatter
 
         axins.tick_params(
             direction="in", which="both", top=True, right=True, labelsize=8
         )
-        axins.yaxis.set_major_formatter(
-            FormatStrFormatter("%.5f")
-        )
+        axins.yaxis.set_major_formatter(ScalarFormatter(useOffset=False))
         axins.grid(False)
 
         # rectangle on main plot + connectors
@@ -526,6 +533,10 @@ def plot_scan_results(
     gap_factor=1.5,  # break if dx > gap_factor * (estimated xi step)
     headroom_decades_top=0,
     headroom_decades_bottom=0,
+    x_range=None,  # (min, max) of the scanned parameter; None = the whole scan
+    bound_label_x=0.25,  # position of the pulsar label, in axis widths
+    legend_kw=None,  # e.g. dict(loc=(0.3, 0.3), ncol=2)
+    zoom_loc=None,  # (x0, y0, width, height) of the inset, in axes units
 ):
     """
     High-level dispatcher for paper figures from sz_scan.py CSVs.
@@ -540,7 +551,7 @@ def plot_scan_results(
     zoom_pad_x_frac = 0.1
     zoom_pad_y_frac = 0.01
     zoom_inset_size = ("70%", "70%")
-    zoom_locs = None
+    zoom_locs = None if zoom_loc is None else [dict(bbox_to_anchor=tuple(zoom_loc))]
 
     curves = []
 
@@ -716,6 +727,10 @@ def plot_scan_results(
         xlabel = r"$\xi$"
         title = rf"$\lambda={float(lmbda):g}$, $v={float(nu):g}\,$eV"
 
+    if x_range is not None:
+        x_col = pd.to_numeric(df[xcol], errors="coerce")
+        m &= (x_col >= x_range[0]) & (x_col <= x_range[1])
+
     # ---- figure ----
     fig, ax = plt.subplots(figsize=figsize, dpi=dpi, constrained_layout=True)
 
@@ -842,16 +857,16 @@ def plot_scan_results(
         raise ValueError("Nothing was plotted (no matching data after filtering).")
 
     # bounds
-    ax.axhspan(-6e-4, 6e-4, color="gray", alpha=0.12, zorder=0)
-    ax.axhline(6e-4, color="gray", linestyle="--", linewidth=1.0)
-    ax.axhline(-6e-4, color="gray", linestyle="--", linewidth=1.0)
+    ax.axhspan(-PSR_QM_BOUND, PSR_QM_BOUND, color="gray", alpha=0.12, zorder=0)
+    ax.axhline(PSR_QM_BOUND, color="gray", linestyle="--", linewidth=1.0)
+    ax.axhline(-PSR_QM_BOUND, color="gray", linestyle="--", linewidth=1.0)
     from matplotlib.transforms import blended_transform_factory
 
     trans = blended_transform_factory(ax.transAxes, ax.transData)
 
     ax.text(
-        0.25,  # x = 3/4 of axis width
-        6e-4,  # y = absolute data value
+        bound_label_x,
+        PSR_QM_BOUND,  # y = absolute data value
         "PSR J1738+0333",
         transform=trans,
         fontsize=10,
@@ -914,11 +929,10 @@ def plot_scan_results(
 
     else:
         # xi scan: clean symmetric ticks with ONE minor tick between majors
-        xi_all = np.sort(pd.to_numeric(df[m]["xi"], errors="coerce").dropna().unique())
-        if xi_all.size == 0:
-            raise ValueError("No xi points available after filtering.")
-
-        xmin, xmax = float(xi_all.min()), float(xi_all.max())
+        # range of the scan, also where no scalarized solution was found
+        xmin, xmax = (float(xi_unique.min()), float(xi_unique.max()))
+        if x_range is not None:
+            xmin, xmax = (float(v) for v in x_range)
         ax.set_xlim(xmin, xmax)
 
         # --- Major ticks (labeled) ---
@@ -976,7 +990,7 @@ def plot_scan_results(
             # y_center = 0.5 * ymax
 
             ax.text(
-                -1.1,
+                -1.1 if xmin < -1.5 else xi_emg_max + 0.1,
                 1e-1,
                 r"$\mathrm{EMG}$",
                 fontsize=10,
@@ -993,7 +1007,8 @@ def plot_scan_results(
         yabs = np.array([1.0])
 
     y_abs_min = float(np.min(yabs))
-    linthresh_y = max(2 * y_abs_min if np.any(y_all < 0) else 1e-20, 1e-9)
+    # keep every point in the logarithmic part of the axis
+    linthresh_y = min(1e-9, 10.0 ** np.floor(np.log10(y_abs_min)))
 
     ax.set_yscale("symlog", linthresh=linthresh_y, linscale=1.0)
 
@@ -1027,7 +1042,7 @@ def plot_scan_results(
     else:
         y_low = -1.0
 
-    if y_low > 6e-4:
+    if y_low > PSR_QM_BOUND:
         y_low = 1e-4
     ax.set_ylim(y_low, y_high)
 
@@ -1058,7 +1073,8 @@ def plot_scan_results(
         exps_major = list(range(e_max, e_min - 1, -1))
         major_formatter = signed_sci10_all
     else:
-        exps_major = list(range(e_max, e_min - 1, -2))
+        # the formatter labels even exponents only
+        exps_major = list(range(e_max - e_max % 2, e_min - 1, -2))
         major_formatter = signed_sci10_even_only
     major_pos = [10.0**e for e in exps_major]
     major_ticks = sorted([-t for t in major_pos] + [0.0] + major_pos)
@@ -1189,9 +1205,7 @@ def plot_scan_results(
 
     legend_labels = [h.get_label() for h in legend_handles]
 
-    ax.legend(
-        legend_handles,
-        legend_labels,
+    legend_style = dict(
         loc="best",
         #bbox_to_anchor=(0, 0.4),  # for xi EMG graph
         frameon=True,
@@ -1200,6 +1214,8 @@ def plot_scan_results(
         borderpad=0.6,
         labelspacing=0.6,
     )
+    legend_style.update(legend_kw or {})
+    ax.legend(legend_handles, legend_labels, **legend_style)
 
     if out_path:
         fig.savefig(out_path, bbox_inches="tight")

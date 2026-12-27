@@ -14,6 +14,7 @@ from Utils.graphics_single import (
     nu_line,
     _extract_mode_and_sign,
     _signed_label,
+    _plot_end,
     _resample_sol_component,
 )
 
@@ -208,6 +209,7 @@ def plotResults_compare(
     mu2_zoom=None,
     sigma_zoom=None,
     y_scales=None,
+    sigma_legend_kw=None,
 ):
     """
     Overlay plots for multiple parameter values (λ or μ).
@@ -279,7 +281,7 @@ def plotResults_compare(
 
             for e in entries:
                 sol = e["sol"]
-                r_plot_m = np.linspace(sol.t[0], sol.t[-1], n_resample)
+                r_plot_m = np.linspace(sol.t[0], _plot_end(sol), n_resample)
                 p_plot = _resample_sol_component(sol, idx=0, r_plot=r_plot_m)
 
                 n_val, vac_sign = _extract_mode_and_sign(e, nu)
@@ -507,7 +509,7 @@ def plotResults_compare(
 
             for e in entries:
                 sol = e["sol"]
-                r_plot_m = np.linspace(sol.t[0], sol.t[-1], n_resample)
+                r_plot_m = np.linspace(sol.t[0], _plot_end(sol), n_resample)
                 sigma_plot = _resample_sol_component(sol, idx=2, r_plot=r_plot_m)
 
                 n_val, vac_sign = _extract_mode_and_sign(e, nu)
@@ -539,7 +541,7 @@ def plotResults_compare(
     ax.tick_params(axis="x", which="minor", length=3, width=0.8)
     ax = plt.gca()
     linthresh = 1e-8
-    #_apply_y_scale(ax, y_scales["sigma"], linthresh=linthresh)
+    _apply_y_scale(ax, y_scales["sigma"], linthresh=linthresh)
 
     ax = plt.gca()
     ax.margins(y=0.05)  # 5% headroom
@@ -588,12 +590,10 @@ def plotResults_compare(
         )
 
     legend_handles = mode_handles + param_handles + star_handles
+    legend_style = dict(loc="upper right", bbox_to_anchor=(1, 0.9), frameon=True)
+    legend_style.update(sigma_legend_kw or {})
     plt.legend(
-        legend_handles,
-        [h.get_label() for h in legend_handles],
-        loc="upper right",
-        bbox_to_anchor=(1, 0.9),
-        frameon=True,
+        legend_handles, [h.get_label() for h in legend_handles], **legend_style
     )
 
     plt.grid(False)

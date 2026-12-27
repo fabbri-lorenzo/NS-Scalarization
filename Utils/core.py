@@ -38,12 +38,13 @@ from Utils.params import (
 )
 from Utils.EOS import p_SLy4, rho_SLy4
 from Utils.graphics_single import custom_print
-from Utils.shooting import diagnostic_scan, probe_brackets
+from Utils.shooting import bracket_modes, diagnostic_scan, probe_brackets
 from Utils.analysis import (
     integrate_star,
     node_count_to_2R,
     adm_mass_from_sol,
     scal_charge_from_sol,
+    tail_radius,
 )
 
 
@@ -69,18 +70,28 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
         ``nu`` : vacuum expectation value in Planck units
 
-        ``method`` : integrator method ("BDF" or "RK45")
+        ``method`` : integrator method (default "DOP853")
 
         ``a``, ``b`` : bracketing interval for the shooting parameter σ₀ (in SI metres)
 
         ``target_shooting`` : list of target values for σ(r_max) used by
             ``probe_brackets`` to locate roots (e.g. [|ν|, −|ν|] or [0.0]).
 
-        ``abs_cut``, ``rel_cut``, ``merge_tol`` : numerical tolerances for
-            root finding.
+        ``rel_cut`` : largest accepted boundary residual, relative to the slope
+            of the field at r_max.
+
+        ``merge_tol`` : roots closer than this (relative to σ₀) are merged.
 
         ``max_plot_modes`` : optional positive integer limiting how many
             accepted mode numbers are sent to the plotting routines.
+
+        ``r_max`` : radius (m) where the tail is imposed and the mass and the
+            charge are read (default 300 km). It is increased if ξσ is not small
+            there and reduced for a massive field, see
+            :func:`Utils.analysis.tail_radius`.
+
+        ``r_ref`` : radius (m) at which the scalar charge is quoted; part of
+            its definition when λ ≠ 0 (default 250 km).
 
     rho0 : float
         Central density of the neutron star (in kg/m³).  Use
@@ -117,17 +128,15 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
     m_val = float(params.get("m", 0.0))
     lmbda_val = float(params.get("lmbda", 0.0))
     nu_val = float(params.get("nu", 0.0))
-    method = params.get("method")
+    method = params.get("method", "DOP853")
     a = float(params.get("a", 1e-10 * M))
     b = float(params.get("b", M))
     target_shooting = params.get("target_shooting", [0.0])
-    abs_cut = float(params.get("abs_cut", a * 1e-2))
     rel_cut = float(params.get("rel_cut", 1e-2))
-    merge_tol = float(params.get("merge_tol", a * 1e-2))
+    merge_tol = float(params.get("merge_tol", 1e-9))
     max_plot_modes = params.get("max_plot_modes", None)
     n_coarse = int(params.get("n_coarse", 71))
     inner_parallel = params.get("parallel", True)
-    tail = tuple(params.get("tail", (250_000, 300_000)))
     n_int_points = int(params.get("n_int_points", 1000))
     r_max_val = float(params.get("r_max", 3e5))  # in metres
 
@@ -166,42 +175,68 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
     # Integration radial domain
     r0 = 1e-2  # m
-    r_max = r_max_val  # m
+    # V'' at the vacuum the field relaxes to: 0, or sigma^2 = nu^2 - m^2/lambda
+    m2_vac = m2_val - lmbda_val_SI * nu_val_SI**2
+    m2_vac = m2_vac if m2_vac >= 0.0 else -2.0 * m2_vac
+    r_max = tail_radius(r_max_val, xi_val, lmbda_val_SI, rho0, m2_vac)
+    # Radius at which the scalar charge is quoted when lambda != 0: there it runs with r.
+    r_ref = min(float(params.get("r_ref", 2.5e5)), r_max)
 
-    # ---------- 1) adaptive diagnostic scan ----------
-    scan = diagnostic_scan(
-        r0=r0,
-        r_max=r_max,
-        p_eqState=p_eqState,
-        rho_eqState=rho_eqState,
-        xi=xi_val,
-        m2=m2_val,
-        lmbda=lmbda_val_SI,
-        nu_val=nu_val_SI,
-        rho0=rho0,
-        frac_pc=frac_pc,
-        method=method,
-        a=a,
-        b=b,
-        n_coarse=n_coarse,
-        n_refine=101,
-        target=target_shooting,
-        expand_coarse_points=5,
-        detect_near_zero=True,  ##
-        compress_brackets=True,
-        parallel=inner_parallel,  ##
-    )
-    brackets = scan["brackets"]
-    F_coarse = scan["F_coarse"]
-    custom_print(
-        f"[diagnostics] adaptive scan over [{a/M:.1e},{b/M:.1e}]*M: "
-        f"{np.sum(np.isfinite(F_coarse))}/{len(F_coarse)} finite coarse samples, "
-        f"refined regions={len(scan['regions'])}, Brent brackets={len(brackets)}",
-        color="gray",
-    )
+    # ---------- 1) bracket the solutions ----------
+    if nu_val_SI == 0.0:
+        brackets, S, N = bracket_modes(
+            r0,
+            r_max,
+            p_eqState,
+            rho_eqState,
+            xi_val,
+            m2_val,
+            lmbda_val_SI,
+            rho0,
+            frac_pc,
+            method,
+            a,
+            b,
+        )
+        custom_print(
+            f"[diagnostics] node counts over [{S[0]/M:.1e},{S[-1]/M:.1e}]*M: "
+            f"{N}, brackets={len(brackets)}",
+            color="gray",
+        )
+    else:
+        scan = diagnostic_scan(
+            r0=r0,
+            r_max=r_max,
+            p_eqState=p_eqState,
+            rho_eqState=rho_eqState,
+            xi=xi_val,
+            m2=m2_val,
+            lmbda=lmbda_val_SI,
+            nu_val=nu_val_SI,
+            rho0=rho0,
+            frac_pc=frac_pc,
+            method=method,
+            a=a,
+            b=b,
+            n_coarse=n_coarse,
+            n_refine=101,
+            target=target_shooting,
+            expand_coarse_points=5,
+            detect_near_zero=True,  ##
+            compress_brackets=True,
+            parallel=inner_parallel,  ##
+        )
+        brackets = scan["brackets"]
+        F_coarse = scan["F_coarse"]
+        custom_print(
+            f"[diagnostics] adaptive scan over [{a/M:.1e},{b/M:.1e}]*M: "
+            f"{np.sum(np.isfinite(F_coarse))}/{len(F_coarse)} finite coarse samples, "
+            f"refined regions={len(scan['regions'])}, Brent brackets={len(brackets)}",
+            color="gray",
+        )
     if len(brackets) == 0:
         custom_print(
-            "No promising brackets found in the given range. Scalarization does not occur here.",
+            "No scalarized solution in the given range of σ₀.",
             color="magenta",
         )
         return {
@@ -227,7 +262,6 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
         m2_val=m2_val,
         lmbda_val=lmbda_val_SI,
         nu_val=nu_val_SI,
-        abs_threshold=abs_cut,
         tol_relative=rel_cut,
         merge_tol=merge_tol,
         target=target_shooting,
@@ -379,7 +413,9 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
 
             r_star_km = (R_star_m / 1e3) if (R_star_m is not None) else float("nan")
 
-            ADM_mass = adm_mass_from_sol(sol_bnd, tail)
+            ADM_mass = adm_mass_from_sol(
+                sol_bnd, xi_val, m2_val, lmbda_val_SI, nu_val_SI
+            )
             if not np.isfinite(ADM_mass) or ADM_mass <= 0.0:
                 custom_print(
                     f"[REJECT] n={n}: discarded solution with ADM mass / M_sun = {ADM_mass/SM:.2e}",
@@ -388,7 +424,7 @@ def solve_model(params: Dict[str, Any], rho0: float) -> Dict[str, Any]:
                 continue
 
             scalar_charge, r_bar = scal_charge_from_sol(
-                sol_bnd, n, m2_val, lmbda_val_SI, nu_val_SI, r_max, tail
+                sol_bnd, m2_val, lmbda_val_SI, nu_val_SI, ADM_mass, r_ref
             )
             # determine vacuum sign of this solution
             if nu_val != 0.0:

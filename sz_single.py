@@ -21,10 +21,10 @@ from concurrent.futures import ProcessPoolExecutor
 from scipy.optimize import curve_fit
 
 from Utils.params import (
+    G_N,
     M,
     SM,
     c,
-    G_N,
     lmbda_to_SI,
     m_ev_to_SI,
     nu_ev_to_SI,
@@ -33,6 +33,7 @@ from Utils.params import (
 )
 from Utils.EOS import p_SLy4, rho_SLy4
 from Utils.graphics_single import plotResults_multi, custom_print
+from Utils.analysis import sigma_tail
 from Utils.core import run_solve_model_captured
 
 # ---------- USER DEFINED PARAMETERS ----------
@@ -52,13 +53,14 @@ nu = 0.0  # vacuum expectation value (eV)
 xi = 100  # non-minimal coupling
 # xi = 49000 * np.sqrt(lmbda)
 
-# Choose integrator method based on parameter regime
-method = "BDF"
+# The equations are not stiff, but errors grow by up to ~1e10 between the centre
+# and r_max at large lambda. BDF's step-selection noise then hides some roots.
+method = "DOP853"
 
 tail = (250_000, 300_000)  # r region to fit into, meters
 n_int_points = 1000  # number of points to use for integration
 n_coarse = 31  # number of points to use for coarse integration
-r_max = 3e5  # maximum radius for integration (km)
+r_max = 3e5  # radius (m) where the tail is imposed; tail_radius() increases it at large xi
 
 # Shooting parameters
 a, b = 1e-10 * M, M  # bracket for σ₀
@@ -68,9 +70,13 @@ target_shooting = [0.0]
 if (lmbda != 0.0) and (nu_ev_to_SI(nu)**2 > m_ev_to_SI(m)**2 / lmbda_to_SI(lmbda)):  
     sigma_min = np.sqrt(nu_ev_to_SI(nu)**2 - m_ev_to_SI(m)**2 / lmbda_to_SI(lmbda))
     target_shooting = [abs(sigma_min), -abs(sigma_min)]
-abs_cut = a * 1e-2
 rel_cut = 1e-2
-merge_tol = a * 1e-2
+
+
+def _fit_window(r):
+    """Part of the tail between tail[0] and tail[1]; r_max can be smaller for a massive field."""
+    r_end = min(tail[1], r[-1])
+    return (r >= r_end * tail[0] / tail[1]) & (r <= r_end)
 
 
 def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
@@ -82,7 +88,7 @@ def sigma_over_M_coulomb_tail(r_km, *, entry, **_):
 
     r = sol.t
     # Auto-estimate initial guess from a simple 1/r Coulomb-like fit
-    mask = (r >= tail[0]) & (r <= tail[1])
+    mask = _fit_window(r)
     r_fit = r[mask]
     sigma_fit = sol.y[2][mask]
     sigmap_fit = sol.y[3][mask]
@@ -113,7 +119,7 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     r = sol.t
 
     # Isolate the same safe window for the simple median estimator
-    mask = (r >= tail[0]) & (r <= tail[1])
+    mask = _fit_window(r)
     r_fit = r[mask]
     sigmap_fit = sol.y[3][mask]
 
@@ -123,29 +129,39 @@ def sigma_over_M_coulomb_tail2(r_km, *, entry, **_):
     return scalar_charge / (M * r_m)
 
 
-def sigma_over_M_quartic_tail(r_km, *, entry, lmbda, **_):
-    """Log-improved quartic tail in the same units as sigma.png."""
-    geom_scalar_charge = entry.get("scalar_charge")
-    scalar_charge = geom_scalar_charge * M * G_N / (c * c)
-    r_bar = entry.get("r_bar")
+def sigma_over_M_coulomb(r_km, *, entry, **_):
+    """sigma/M = Q/r with the charge returned by the solver (Q at r_bar if λ != 0)."""
     r_m = np.asarray(r_km, dtype=float) * 1e3
+    return entry["scalar_charge"] * G_N / (c * c) / r_m
 
-    lmbda_si = lmbda_to_SI(lmbda)
-    radicand = 1.0 + 2.0 * lmbda_si * scalar_charge**2 * np.log(r_m / r_bar)
 
-    with np.errstate(divide="ignore", invalid="ignore"):
-        y = scalar_charge / (r_m * M * np.sqrt(radicand))
-    return np.where(radicand > 0.0, y, np.nan)
+def sigma_over_M_quartic_tail(r_km, *, entry, lmbda, **_):
+    """Quartic tail Q(r)/r, with the running charge, in the same units as sigma.png."""
+    r_m = np.asarray(r_km, dtype=float) * 1e3
+    return (
+        sigma_tail(
+            r_m,
+            entry["scalar_charge"],
+            entry["ADM_mass"],
+            lmbda=lmbda_to_SI(lmbda),
+            r_bar=entry["r_bar"],
+        )
+        / M
+    )
 
 
 def sigma_over_M_mass_tail(r_km, *, entry, m, **_):
-    """Log-improved quartic tail in the same units as sigma.png."""
-    geom_scalar_charge = entry.get("scalar_charge")
-    scalar_charge = geom_scalar_charge * M * G_N / (c * c)
-    r_m = np.asarray(r_km, dtype=float) * 1e3
-    m_SI = m_ev_to_SI(m)
+    """Yukawa tail in the same units as sigma.png, matched to the field at tail[0].
 
-    return np.exp(-m_SI * r_m) * (scalar_charge / (M * r_m))
+    The charge returned by the solver is read further out, at r_max. There it is up
+    to 2% smaller, because the metric makes the tail fall slightly faster than
+    e^{-m r}/r.
+    """
+    sol = entry["sol"]
+    r_bar = min(tail[0], sol.t[-1])
+    unit_tail = lambda r: sigma_tail(r, 1.0, entry["ADM_mass"], m2=m_ev_to_SI(m) ** 2)
+    r_m = np.asarray(r_km, dtype=float) * 1e3
+    return sol.sol(r_bar)[2] / unit_tail(r_bar) * unit_tail(r_m) / M
 
 
 # Optional functions to overlay on the generated plots.
@@ -172,10 +188,17 @@ extra_plot_functions = [
         "color": "tab:blue",
     },
     # {
+    #    "plot": "sigma",
+    #    "function": sigma_over_M_coulomb,
+    #    "per_entry": True,
+    #    "label": r"Q/r",
+    #    "color": "tab:blue",
+    # },
+    # {
     #   "plot": "sigma",
     #   "function": sigma_over_M_quartic_tail,
     #   "per_entry": True,
-    #   "label": r"\frac{Q}{r \, \sqrt{1+2\lambda Q^2\,\ln(r/\bar{r})}}",
+    #   "label": r"Q(r)/r",
     #   "color": "tab:red",
     # },
     {
@@ -209,11 +232,8 @@ def main() -> None:
         "a": a,
         "b": b,
         "target_shooting": target_shooting,
-        "abs_cut": abs_cut,
         "rel_cut": rel_cut,
-        "merge_tol": merge_tol,
         "max_plot_modes": plot_mode_count,
-        "tail": tail,
         "n_int_points": n_int_points,
         "n_coarse": n_coarse,
         "r_max": r_max,

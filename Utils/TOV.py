@@ -4,7 +4,6 @@ import warnings
 from Utils.graphics_single import custom_print
 
 MAX_EXP_ARG = 700  # exp(700) ~ 1e304, below overflow
-MIN_ABS_NUM = 1e-300
 MAX_ABS_NUM = 1e300
 
 warnings.filterwarnings("error", category=RuntimeWarning)
@@ -63,8 +62,9 @@ def initial_conditions(r0, sigma0, p_eqState, xi, m2, rho0, lmbda, nu):
     sigma_c= sigma0 + r0**2 * sigma2
     dsigma_c = 2*r0*sigma2
 
+    # Exact zeros are fine: xi = 0 or sigma0 = 0 is the GR limit.
     if any(
-        (abs(x) < MIN_ABS_NUM or abs(x) > MAX_ABS_NUM)
+        (not np.isfinite(x) or abs(x) > MAX_ABS_NUM)
         for x in [p_c, Psi_c, sigma_c, dsigma_c]
     ):
         return [np.nan, np.nan, np.nan, np.nan]
@@ -192,13 +192,14 @@ def make_tov(
             dp = -(eps + p) * dPhi
 
             # -------------------------
-            # effective mass squared mu²
+            # effective mass squared mu² = V'' - xi R
+            # (negative where sigma = 0 is tachyonically unstable)
             # -------------------------
             mu2 = (
                 m2
                 - lmbda * nu**2
                 + 3 * lmbda * sigma**2
-                + xi
+                - xi
                 * (
                     dsigma**2 / g11
                     + 4 * V_val
@@ -256,6 +257,25 @@ class StoppingConditions:
                 return 1.0
             return r - 2.0 * self.R_star
         _ev.terminal = True        # do stop at 2R*
+        _ev.direction = +1
+        return _ev
+
+    def runaway(self, xi, lmbda, eps_c):
+        """
+        Fires when |sigma| grows where nothing can turn it back (nu = 0), so that
+        its final sign is known: outside the star, where V'*sigma >= 0, or
+        anywhere once the quartic force exceeds the largest curvature force,
+        M^2 lambda sigma^2 > 2 |xi| eps_c. Integrating on towards the pole of
+        sigma'' = lambda sigma^3 can take forever.
+        """
+        def _ev(r, y):
+            s2 = y[2] ** 2
+            free = abs(xi) * s2 < M2 and (
+                y[0] <= self.frac_pc * self.p_c
+                or M2 * lmbda * s2 > 2.0 * abs(xi) * eps_c
+            )
+            return y[2] * y[3] if free else -1.0
+        _ev.terminal = True
         _ev.direction = +1
         return _ev
 

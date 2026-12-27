@@ -14,6 +14,7 @@ from Utils.params import M
 
 R_star_color = "c"
 dpi_val = 600
+R_PLOT_MAX = 3e5  # m; the solutions can extend much further
 
 #param_colors_base = [
 #    "#1F4C25",
@@ -186,12 +187,12 @@ def _radius_km(r_m):
     return np.asarray(r_m, dtype=float) / 1e3
 
 
+def _plot_end(sol):
+    return min(float(sol.t[-1]), R_PLOT_MAX)
+
+
 def _max_radius_km(entries):
-    xmax = 0.0
-    for entry in entries:
-        sol = entry["sol"]
-        xmax = max(xmax, float(sol.t[-1]) / 1e3)
-    return xmax
+    return max((_plot_end(entry["sol"]) / 1e3 for entry in entries), default=0.0)
 
 
 def _format_full_radius_axis(entries, *, xmin=0.0):
@@ -408,7 +409,7 @@ def _plot_extra_functions(
         for entry in entry_list:
             if entry is not None and "x_km" not in cfg:
                 sol = entry["sol"]
-                x_km = _radius_km(np.linspace(sol.t[0], sol.t[-1], 4000))
+                x_km = _radius_km(np.linspace(sol.t[0], _plot_end(sol), 4000))
             else:
                 x_km = np.asarray(cfg.get("x_km", x_default), dtype=float)
 
@@ -513,7 +514,7 @@ def plotResults_multi(
 
     for e in _mode_entries(entries, nu):
         sol = e["sol"]
-        r_plot = np.linspace(sol.t[0], sol.t[-1], 4000)
+        r_plot = np.linspace(sol.t[0], _plot_end(sol), 4000)
         p_plot = _resample_sol_component(sol, idx=0, r_plot=r_plot)
 
         n_val, vac_sign = _extract_mode_and_sign(e, nu)
@@ -607,7 +608,7 @@ def plotResults_multi(
     plt.figure()
     for e in _mode_entries(entries, nu):
         sol = e["sol"]
-        r_plot = np.linspace(sol.t[0], sol.t[-1], 4000)
+        r_plot = np.linspace(sol.t[0], _plot_end(sol), 4000)
         sigma_plot = _resample_sol_component(sol, idx=2, r_plot=r_plot)  # σ(r)
 
         n_val, vac_sign = _extract_mode_and_sign(e, nu)
