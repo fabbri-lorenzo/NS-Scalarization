@@ -18,7 +18,8 @@ This repository accompanies my MSc thesis in Theoretical Physics (University of 
 - `sz_scan.py` — Parallel scans over ξ, λ, or μ; writes CSVs and can generate Q/M vs parameter figures.
 - `Utils/` — Numerical core (shooting, integration, analysis) and plotting utilities.
 - `Tests/GR_SLY4.py` — GR baseline without scalar field (sanity check).
-- `Results/`, `Results_final/` — Example outputs (plots and CSVs).
+- `Results_final/` — Figures of the paper, the tables behind them and the script that draws them.
+- `Results/` — Example outputs (plots and CSVs).
 - `docs/` — Sphinx sources (API reference & workflow diagrams).
 
 ## Installation
